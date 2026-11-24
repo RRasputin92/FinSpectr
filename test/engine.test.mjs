@@ -12,6 +12,12 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const E = require('../src/engine.js');
 
+// Пустая ячейка теперь означает «не заполнено», а не ноль. Фикстуры ниже
+// проверяют формулы, поэтому объявляют нули явно — как это делает демо-набор.
+const INPUT_CODES = E.ALL_LINES.filter(l => l.input).map(l => l.code);
+const fill = data => { const o = Object.assign({}, data); INPUT_CODES.forEach(c => { if (o[c] === undefined) o[c] = 0; }); return o; };
+const fillExtra = extra => Object.assign({ amort: 0, headcount: 0, dividends: 0, invest: 0 }, extra || {});
+
 /* ---------------------------------------------------------------- фикстура */
 // Баланс сходится: Актив = 2300, Пассив = 1000 (СК) + 500 (ДО) + 800 (КО).
 // Прошлый год (2024) нужен для средних величин и темпов роста.
@@ -21,24 +27,24 @@ const company = {
   years: [
     {
       year: 2024,
-      data: {
+      data: fill({
         '1110': 280, '1150': 920,
         '1210': 380, '1230': 260, '1240': 90, '1250': 120,
         '1310': 100, '1370': 740,
         '1410': 480, '1510': 130, '1520': 600,
         '2110': 4200, '2120': 3000, '2210': 260, '2220': 340, '2330': 90, '2410': 102
-      },
+      }),
       extra: { amort: 180, headcount: 110, dividends: 120, invest: 260 }
     },
     {
       year: 2025,
-      data: {
+      data: fill({
         '1110': 300, '1150': 1000,
         '1210': 400, '1230': 300, '1240': 100, '1250': 200,
         '1310': 100, '1370': 900,
         '1410': 500, '1510': 100, '1520': 700,
         '2110': 5000, '2120': 3500, '2210': 300, '2220': 400, '2330': 100, '2410': 140
-      },
+      }),
       extra: { amort: 200, headcount: 120, dividends: 160, invest: 300 }
     }
   ]
@@ -50,7 +56,7 @@ const v = id => analysis.byId[id].value;
 const model = id => analysis.models.find(m => m.id === id);
 
 /* ------------------------------------ два полюса для проверки направления зон */
-const mkCompany = (data, extra) => ({ id: 'z', name: 'Z', industry: 'manufact', years: [{ year: 2025, data: data, extra: extra }] });
+const mkCompany = (data, extra) => ({ id: 'z', name: 'Z', industry: 'manufact', years: [{ year: 2025, data: fill(data), extra: fillExtra(extra) }] });
 // Здоровая: ОС 800, запасы 400, ДЗ 300, ДС 500, СК 1600, долг 400, выручка 5000, ЧП 1104
 const healthyCompany = mkCompany({
   '1150': 800, '1210': 400, '1230': 300, '1250': 500,
@@ -303,6 +309,8 @@ test('отрицательные значения dir low — «риск», а �
   assert.equal(E.health(-2, [null, 1], 'low'), 0);
   assert.equal(E.statusOf(-5, [null, 90], 'low', true), 'good', 'CCC: отрицательный цикл — хорошо');
   assert.equal(E.health(-5, [null, 90], 'low', true), 1);
+  assert.equal(E.statusOf(-0.65, [null, 2.5], 'low', true), 'good', 'ЧД/EBITDA: чистый денежный запас — норма');
+  assert.equal(E.health(-0.65, [null, 2.5], 'low', true), 1);
   assert.equal(E.statusOf(0.5, [null, 1], 'low'), 'good', 'обычное значение не затронуто');
 
   // Отрицательный собственный капитал: плечо и индекс постоянного актива — не достижения
@@ -313,6 +321,24 @@ test('отрицательные значения dir low — «риск», а �
     assert.equal(negative.byId[id].health, 0);
   }
   assert.equal(analysis.byId.ccc.status, 'good', 'CCC здоровой компании остаётся в норме');
+});
+
+test('отрицательное значение разрешено только там, где оно не риск', () => {
+  const allowed = E.RATIOS.filter(r => r.allowNeg).map(r => r.id).sort();
+  assert.deepEqual(allowed, ['ccc', 'netDebtEbitda'],
+    'allowNeg — только у финансового цикла и чистого долга к EBITDA');
+});
+
+test('направление соответствует границам норматива у всех коэффициентов', () => {
+  const broken = [];
+  E.RATIOS.forEach(function (r) {
+    const lo = r.norm[0], hi = r.norm[1];
+    if (lo === null && hi === null) return;
+    const want = (lo !== null && hi !== null) ? 'range' : (lo !== null ? 'high' : 'low');
+    if (r.dir !== want) broken.push(r.id + ': ' + r.dir + ' при ' + JSON.stringify(r.norm));
+    if (want === 'range' && !(lo < hi)) broken.push(r.id + ': пустой коридор ' + JSON.stringify(r.norm));
+  });
+  assert.deepEqual(broken, [], 'направление и норматив не противоречат друг другу');
 });
 
 test('ROIC и EVA не считаются при неположительном инвестированном капитале', () => {
@@ -363,6 +389,8 @@ test('params.norms переопределяют норматив и приори
   assert.deepEqual(ind.norm, [null, 52]);
   assert.deepEqual(ind.baseNorm, [null, 60]);
   assert.deepEqual(row(run({ industryNorms: true }), 'ctl').norm, [1.5, 2.5]);
+  assert.deepEqual(row(run({ industryNorms: true }), 'dpo').norm, [30, 75],
+    'коридор DPO не подменяется отраслевым ориентиром');
 
   // Свой порог важнее отраслевого: DSO 20,4 дня при лимите 12 — существенное отклонение
   const both = row(run({ industryNorms: true, norms: { dso: [null, 12] } }), 'dso');

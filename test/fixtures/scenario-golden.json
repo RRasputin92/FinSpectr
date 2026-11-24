@@ -1,0 +1,777 @@
+{
+ "params": {
+  "taxRate": 25,
+  "wacc": 18,
+  "fixedShare": 35
+ },
+ "cases": [
+  {
+   "id": "c1",
+   "name": "Промтехнология",
+   "year": 2025,
+   "scenario": "neutral",
+   "levers": {},
+   "np": 42934,
+   "ebitda": 97108,
+   "sales": 694687,
+   "costs": 626604,
+   "interest": 14352,
+   "tax": 10733,
+   "assets": 557973,
+   "equity": 334959,
+   "cash": 40454,
+   "rating": 90,
+   "be": {
+    "beRevenue": 546294.3907661975,
+    "beVolume": 78.63892526651534,
+    "cmRatio": 45.88031732276551,
+    "safety": 21.361074733484653
+   }
+  },
+  {
+   "id": "c1",
+   "name": "Промтехнология",
+   "year": 2025,
+   "scenario": "sales65",
+   "levers": {
+    "sales": 65
+   },
+   "np": -189473,
+   "ebitda": -146032,
+   "sales": 451547,
+   "costs": 626604,
+   "interest": 14352,
+   "tax": 0,
+   "assets": 557973,
+   "equity": 334959,
+   "cash": 40454,
+   "rating": 48,
+   "be": {
+    "beRevenue": 546294.3907661975,
+    "beVolume": 78.63892526651534,
+    "cmRatio": 45.88031732276551,
+    "safety": 21.361074733484653
+   }
+  },
+  {
+   "id": "c1",
+   "name": "Промтехнология",
+   "year": 2025,
+   "scenario": "price110-volume90",
+   "levers": {
+    "price": 110,
+    "volume": 90
+   },
+   "np": 63237,
+   "ebitda": 127757,
+   "sales": 687740,
+   "costs": 589008,
+   "interest": 14352,
+   "tax": 21079,
+   "assets": 557973,
+   "equity": 334959,
+   "cash": 40454,
+   "rating": 96,
+   "be": {
+    "beRevenue": 493386.1746122871,
+    "beVolume": 64.5661839088928,
+    "cmRatio": 50.80028847524139,
+    "safety": 28.259795656785798
+   }
+  },
+  {
+   "id": "c1",
+   "name": "Промтехнология",
+   "year": 2025,
+   "scenario": "costs120-rate150",
+   "levers": {
+    "costs": 120,
+    "rate": 150
+   },
+   "np": -78830,
+   "ebitda": -28213,
+   "sales": 694687,
+   "costs": 751925,
+   "interest": 21528,
+   "tax": 0,
+   "assets": 557973,
+   "equity": 334959,
+   "cash": 40454,
+   "rating": 48,
+   "be": {
+    "beRevenue": 546294.3907661975,
+    "beVolume": 78.63892526651534,
+    "cmRatio": 45.88031732276551,
+    "safety": 21.361074733484653
+   }
+  },
+  {
+   "id": "c1",
+   "name": "Промтехнология",
+   "year": 2025,
+   "scenario": "growth",
+   "levers": {
+    "sales": 120,
+    "debt": 150,
+    "varShare": 40
+   },
+   "np": 139071,
+   "ebitda": 236045,
+   "sales": 833624,
+   "costs": 626604,
+   "interest": 21528,
+   "tax": 46357,
+   "assets": 623875,
+   "equity": 334959,
+   "cash": 106356,
+   "rating": 97,
+   "be": {
+    "beRevenue": 588174.5239761518,
+    "beVolume": 84.66755876763952,
+    "cmRatio": 63.920211548510345,
+    "safety": 15.332441232360496
+   }
+  },
+  {
+   "id": "c4",
+   "name": "Софтверк",
+   "year": 2025,
+   "scenario": "neutral",
+   "levers": {},
+   "np": 177869,
+   "ebitda": 228709,
+   "sales": 663082,
+   "costs": 441603,
+   "interest": 2908,
+   "tax": 44467,
+   "assets": 407101,
+   "equity": 277316,
+   "cash": 136667,
+   "rating": 94,
+   "be": {
+    "beRevenue": 294201.60086928523,
+    "beVolume": 44.36881122836772,
+    "cmRatio": 60.04086975668168,
+    "safety": 55.63118877163228
+   }
+  },
+  {
+   "id": "c4",
+   "name": "Софтверк",
+   "year": 2025,
+   "scenario": "sales65",
+   "levers": {
+    "sales": 65
+   },
+   "np": -9743,
+   "ebitda": -3370,
+   "sales": 431003,
+   "costs": 441603,
+   "interest": 2908,
+   "tax": 0,
+   "assets": 407101,
+   "equity": 277316,
+   "cash": 136667,
+   "rating": 48,
+   "be": {
+    "beRevenue": 294201.60086928523,
+    "beVolume": 44.36881122836772,
+    "cmRatio": 60.04086975668168,
+    "safety": 55.63118877163228
+   }
+  },
+  {
+   "id": "c4",
+   "name": "Софтверк",
+   "year": 2025,
+   "scenario": "price110-volume90",
+   "levers": {
+    "price": 110,
+    "volume": 90
+   },
+   "np": 181651,
+   "ebitda": 248574,
+   "sales": 656451,
+   "costs": 415107,
+   "interest": 2908,
+   "tax": 60550,
+   "assets": 407101,
+   "equity": 277316,
+   "cash": 136667,
+   "rating": 94,
+   "be": {
+    "beRevenue": 277417.0576050905,
+    "beVolume": 38.034108163927954,
+    "cmRatio": 63.673517960619705,
+    "safety": 57.73987981785782
+   }
+  },
+  {
+   "id": "c4",
+   "name": "Софтверк",
+   "year": 2025,
+   "scenario": "costs120-rate150",
+   "levers": {
+    "costs": 120,
+    "rate": 150
+   },
+   "np": 99421,
+   "ebitda": 140389,
+   "sales": 663082,
+   "costs": 529923,
+   "interest": 4362,
+   "tax": 33141,
+   "assets": 407101,
+   "equity": 277316,
+   "cash": 136667,
+   "rating": 94,
+   "be": {
+    "beRevenue": 294201.60086928523,
+    "beVolume": 44.36881122836772,
+    "cmRatio": 60.04086975668168,
+    "safety": 55.63118877163228
+   }
+  },
+  {
+   "id": "c4",
+   "name": "Софтверк",
+   "year": 2025,
+   "scenario": "growth",
+   "levers": {
+    "sales": 120,
+    "debt": 150,
+    "varShare": 40
+   },
+   "np": 265123,
+   "ebitda": 361325,
+   "sales": 795698,
+   "costs": 441603,
+   "interest": 4362,
+   "tax": 88375,
+   "assets": 422851,
+   "equity": 277316,
+   "cash": 152417,
+   "rating": 94,
+   "be": {
+    "beRevenue": 361177.3524498767,
+    "beVolume": 54.46948528988522,
+    "cmRatio": 73.36057983778778,
+    "safety": 45.53051471011478
+   }
+  },
+  {
+   "id": "c7",
+   "name": "Городские сети",
+   "year": 2025,
+   "scenario": "neutral",
+   "levers": {},
+   "np": 11236,
+   "ebitda": 139873,
+   "sales": 697736,
+   "costs": 650587,
+   "interest": 30810,
+   "tax": 2809,
+   "assets": 1003099,
+   "equity": 394062,
+   "cash": 10370,
+   "rating": 59,
+   "be": {
+    "beRevenue": 590711.6393668111,
+    "beVolume": 84.66119554771593,
+    "cmRatio": 44.054456126672555,
+    "safety": 15.338804452284084
+   }
+  },
+  {
+   "id": "c7",
+   "name": "Городские сети",
+   "year": 2025,
+   "scenario": "sales65",
+   "levers": {
+    "sales": 65
+   },
+   "np": -230163,
+   "ebitda": -104335,
+   "sales": 453528,
+   "costs": 650587,
+   "interest": 30810,
+   "tax": 0,
+   "assets": 1003099,
+   "equity": 394062,
+   "cash": 10370,
+   "rating": 36,
+   "be": {
+    "beRevenue": 590711.6393668111,
+    "beVolume": 84.66119554771593,
+    "cmRatio": 44.054456126672555,
+    "safety": 15.338804452284084
+   }
+  },
+  {
+   "id": "c7",
+   "name": "Городские сети",
+   "year": 2025,
+   "scenario": "price110-volume90",
+   "levers": {
+    "price": 110,
+    "volume": 90
+   },
+   "np": 34577,
+   "ebitda": 171931,
+   "sales": 690759,
+   "costs": 611552,
+   "interest": 30810,
+   "tax": 11526,
+   "assets": 1003099,
+   "equity": 394062,
+   "cash": 10370,
+   "rating": 67,
+   "be": {
+    "beRevenue": 529573.8788476111,
+    "beVolume": 68.9989908722459,
+    "cmRatio": 49.14041466061141,
+    "safety": 23.33445458639344
+   }
+  },
+  {
+   "id": "c7",
+   "name": "Городские сети",
+   "year": 2025,
+   "scenario": "costs120-rate150",
+   "levers": {
+    "costs": 120,
+    "rate": 150
+   },
+   "np": -131478,
+   "ebitda": 9755,
+   "sales": 697736,
+   "costs": 780705,
+   "interest": 46215,
+   "tax": 0,
+   "assets": 1003099,
+   "equity": 394062,
+   "cash": 10370,
+   "rating": 39,
+   "be": {
+    "beRevenue": 590711.6393668111,
+    "beVolume": 84.66119554771593,
+    "cmRatio": 44.054456126672555,
+    "safety": 15.338804452284084
+   }
+  },
+  {
+   "id": "c7",
+   "name": "Городские сети",
+   "year": 2025,
+   "scenario": "growth",
+   "levers": {
+    "sales": 120,
+    "debt": 150,
+    "varShare": 40
+   },
+   "np": 103640,
+   "ebitda": 279420,
+   "sales": 837283,
+   "costs": 650587,
+   "interest": 46215,
+   "tax": 34547,
+   "assets": 1211657,
+   "equity": 394062,
+   "cash": 218928,
+   "rating": 75,
+   "be": {
+    "beRevenue": 622541.7955863894,
+    "beVolume": 89.22311527374097,
+    "cmRatio": 62.702970751115025,
+    "safety": 10.776884726259018
+   }
+  },
+  {
+   "id": "c1",
+   "name": "Промтехнология",
+   "year": 2025,
+   "scenario": "price110-volume80-var100",
+   "levers": {
+    "price": 110,
+    "volume": 80,
+    "varShare": 100
+   },
+   "np": 71719,
+   "ebitda": 139067,
+   "sales": 611325,
+   "costs": 501283,
+   "interest": 14352,
+   "tax": 23907,
+   "assets": 557973,
+   "equity": 334959,
+   "cash": 40454,
+   "rating": 97,
+   "be": {
+    "beRevenue": 0,
+    "beVolume": 0,
+    "cmRatio": 18.000480792068952,
+    "safety": 100
+   }
+  },
+  {
+   "id": "c4",
+   "name": "Софтверк",
+   "year": 2025,
+   "scenario": "price110-volume80-var100",
+   "levers": {
+    "price": 110,
+    "volume": 80,
+    "varShare": 100
+   },
+   "np": 173314,
+   "ebitda": 237459,
+   "sales": 583512,
+   "costs": 353283,
+   "interest": 2908,
+   "tax": 57772,
+   "assets": 407101,
+   "equity": 277316,
+   "cash": 136667,
+   "rating": 94,
+   "be": {
+    "beRevenue": 0,
+    "beVolume": 0,
+    "cmRatio": 39.455863267699506,
+    "safety": 100
+   }
+  },
+  {
+   "id": "c7",
+   "name": "Городские сети",
+   "year": 2025,
+   "scenario": "price110-volume80-var100",
+   "levers": {
+    "price": 110,
+    "volume": 80,
+    "varShare": 100
+   },
+   "np": 45326,
+   "ebitda": 186263,
+   "sales": 614008,
+   "costs": 520469,
+   "interest": 30810,
+   "tax": 15109,
+   "assets": 1003099,
+   "equity": 394062,
+   "cash": 10370,
+   "rating": 68,
+   "be": {
+    "beRevenue": 0,
+    "beVolume": 0,
+    "cmRatio": 15.234024434352353,
+    "safety": 100
+   }
+  },
+  {
+   "id": "c1",
+   "name": "Промтехнология",
+   "year": 2025,
+   "scenario": "price110-volume80-var0",
+   "levers": {
+    "price": 110,
+    "volume": 80,
+    "varShare": 0
+   },
+   "np": -29695,
+   "ebitda": 13746,
+   "sales": 611325,
+   "costs": 626604,
+   "interest": 14352,
+   "tax": 0,
+   "assets": 557973,
+   "equity": 334959,
+   "cash": 40454,
+   "rating": 48,
+   "be": {
+    "beRevenue": 626604,
+    "beVolume": 81.99951920793104,
+    "cmRatio": 100,
+    "safety": -2.499399009913808
+   }
+  },
+  {
+   "id": "c4",
+   "name": "Софтверк",
+   "year": 2025,
+   "scenario": "price110-volume80-var0",
+   "levers": {
+    "price": 110,
+    "volume": 80,
+    "varShare": 0
+   },
+   "np": 107074,
+   "ebitda": 149139,
+   "sales": 583512,
+   "costs": 441603,
+   "interest": 2908,
+   "tax": 35692,
+   "assets": 407101,
+   "equity": 277316,
+   "cash": 136667,
+   "rating": 94,
+   "be": {
+    "beRevenue": 441603,
+    "beVolume": 60.54413673230048,
+    "cmRatio": 100,
+    "safety": 24.31982908462439
+   }
+  },
+  {
+   "id": "c7",
+   "name": "Городские сети",
+   "year": 2025,
+   "scenario": "price110-volume80-var0",
+   "levers": {
+    "price": 110,
+    "volume": 80,
+    "varShare": 0
+   },
+   "np": -69683,
+   "ebitda": 56145,
+   "sales": 614008,
+   "costs": 650587,
+   "interest": 30810,
+   "tax": 0,
+   "assets": 1003099,
+   "equity": 394062,
+   "cash": 10370,
+   "rating": 40,
+   "be": {
+    "beRevenue": 650587,
+    "beVolume": 84.76597556564764,
+    "cmRatio": 100,
+    "safety": -5.957469457059552
+   }
+  },
+  {
+   "id": "c1",
+   "name": "Промтехнология",
+   "year": 2025,
+   "scenario": "rate150",
+   "levers": {
+    "rate": 150
+   },
+   "np": 34868,
+   "ebitda": 97108,
+   "sales": 694687,
+   "costs": 626604,
+   "interest": 21528,
+   "tax": 11623,
+   "assets": 557973,
+   "equity": 334959,
+   "cash": 40454,
+   "rating": 90,
+   "be": {
+    "beRevenue": 546294.3907661975,
+    "beVolume": 78.63892526651534,
+    "cmRatio": 45.88031732276551,
+    "safety": 21.361074733484653
+   }
+  },
+  {
+   "id": "c4",
+   "name": "Софтверк",
+   "year": 2025,
+   "scenario": "rate150",
+   "levers": {
+    "rate": 150
+   },
+   "np": 165661,
+   "ebitda": 228709,
+   "sales": 663082,
+   "costs": 441603,
+   "interest": 4362,
+   "tax": 55221,
+   "assets": 407101,
+   "equity": 277316,
+   "cash": 136667,
+   "rating": 94,
+   "be": {
+    "beRevenue": 294201.60086928523,
+    "beVolume": 44.36881122836772,
+    "cmRatio": 60.04086975668168,
+    "safety": 55.63118877163228
+   }
+  },
+  {
+   "id": "c7",
+   "name": "Городские сети",
+   "year": 2025,
+   "scenario": "rate150",
+   "levers": {
+    "rate": 150
+   },
+   "np": -1360,
+   "ebitda": 139873,
+   "sales": 697736,
+   "costs": 650587,
+   "interest": 46215,
+   "tax": 0,
+   "assets": 1003099,
+   "equity": 394062,
+   "cash": 10370,
+   "rating": 48,
+   "be": {
+    "beRevenue": 590711.6393668111,
+    "beVolume": 84.66119554771593,
+    "cmRatio": 44.054456126672555,
+    "safety": 15.338804452284084
+   }
+  },
+  {
+   "id": "c1",
+   "name": "Промтехнология",
+   "year": 2025,
+   "scenario": "term50",
+   "levers": {
+    "term": 50
+   },
+   "np": 42934,
+   "ebitda": 97108,
+   "sales": 694687,
+   "costs": 626604,
+   "interest": 14352,
+   "tax": 10733,
+   "assets": 557973,
+   "equity": 334959,
+   "cash": 40454,
+   "rating": 90,
+   "be": {
+    "beRevenue": 546294.3907661975,
+    "beVolume": 78.63892526651534,
+    "cmRatio": 45.88031732276551,
+    "safety": 21.361074733484653
+   }
+  },
+  {
+   "id": "c4",
+   "name": "Софтверк",
+   "year": 2025,
+   "scenario": "term50",
+   "levers": {
+    "term": 50
+   },
+   "np": 177869,
+   "ebitda": 228709,
+   "sales": 663082,
+   "costs": 441603,
+   "interest": 2908,
+   "tax": 44467,
+   "assets": 407101,
+   "equity": 277316,
+   "cash": 136667,
+   "rating": 95,
+   "be": {
+    "beRevenue": 294201.60086928523,
+    "beVolume": 44.36881122836772,
+    "cmRatio": 60.04086975668168,
+    "safety": 55.63118877163228
+   }
+  },
+  {
+   "id": "c7",
+   "name": "Городские сети",
+   "year": 2025,
+   "scenario": "term50",
+   "levers": {
+    "term": 50
+   },
+   "np": 11236,
+   "ebitda": 139873,
+   "sales": 697736,
+   "costs": 650587,
+   "interest": 30810,
+   "tax": 2809,
+   "assets": 1003099,
+   "equity": 394062,
+   "cash": 10370,
+   "rating": 57,
+   "be": {
+    "beRevenue": 590711.6393668111,
+    "beVolume": 84.66119554771593,
+    "cmRatio": 44.054456126672555,
+    "safety": 15.338804452284084
+   }
+  },
+  {
+   "id": "c1",
+   "name": "Промтехнология",
+   "year": 2025,
+   "scenario": "term200",
+   "levers": {
+    "term": 200
+   },
+   "np": 42934,
+   "ebitda": 97108,
+   "sales": 694687,
+   "costs": 626604,
+   "interest": 14352,
+   "tax": 10733,
+   "assets": 557973,
+   "equity": 334959,
+   "cash": 40454,
+   "rating": 92,
+   "be": {
+    "beRevenue": 546294.3907661975,
+    "beVolume": 78.63892526651534,
+    "cmRatio": 45.88031732276551,
+    "safety": 21.361074733484653
+   }
+  },
+  {
+   "id": "c4",
+   "name": "Софтверк",
+   "year": 2025,
+   "scenario": "term200",
+   "levers": {
+    "term": 200
+   },
+   "np": 177869,
+   "ebitda": 228709,
+   "sales": 663082,
+   "costs": 441603,
+   "interest": 2908,
+   "tax": 44467,
+   "assets": 407101,
+   "equity": 277316,
+   "cash": 136667,
+   "rating": 94,
+   "be": {
+    "beRevenue": 294201.60086928523,
+    "beVolume": 44.36881122836772,
+    "cmRatio": 60.04086975668168,
+    "safety": 55.63118877163228
+   }
+  },
+  {
+   "id": "c7",
+   "name": "Городские сети",
+   "year": 2025,
+   "scenario": "term200",
+   "levers": {
+    "term": 200
+   },
+   "np": 11236,
+   "ebitda": 139873,
+   "sales": 697736,
+   "costs": 650587,
+   "interest": 30810,
+   "tax": 2809,
+   "assets": 1003099,
+   "equity": 394062,
+   "cash": 10370,
+   "rating": 60,
+   "be": {
+    "beRevenue": 590711.6393668111,
+    "beVolume": 84.66119554771593,
+    "cmRatio": 44.054456126672555,
+    "safety": 15.338804452284084
+   }
+  }
+ ]
+}

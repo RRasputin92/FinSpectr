@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "exported": "2026-11-24T07:52:04.354Z",
+  "scenarios": [
+    {
+      "id": "sc1795506720171",
+      "name": "QA стресс выручки",
+      "levers": {
+        "sales": 80,
+        "costs": 100,
+        "debt": 100,
+        "price": 100,
+        "volume": 100,
+        "varShare": 60,
+        "rate": 100,
+        "term": 100
+      },
+      "savedAt": "2026-11-24T07:52:00.171Z"
+    }
+  ]
+}

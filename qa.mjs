@@ -94,6 +94,10 @@ const afterTotal = await page.$eval('[data-total="1600_0"]', el => el.textConten
 ok('Правка ячейки пересчитывает итоги вживую', beforeTotal !== afterTotal, `${beforeTotal} → ${afterTotal}`);
 const bannerBad = await page.$eval('#balanceBanner', el => el.className.includes('bad'));
 ok('Дисбаланс подсвечивается', bannerBad);
+// Прокручиваем баннер к центру: закреплённая шапка иначе перекрывает кнопку,
+// и клик puppeteer попадает в шапку, а не в «Уравнять через стр. 1370».
+await page.$eval('#balanceBanner', el => el.scrollIntoView({ block: 'center' }));
+await sleep(250);
 await page.click('#balanceBanner [data-act="autobalance"]');
 await sleep(500);
 ok('Автобаланс выравнивает актив и пассив', await page.$eval('#balanceBanner', el => el.className.includes('ok')));
@@ -150,6 +154,106 @@ await page.click('.chip[data-act="risk-sel"]');
 await sleep(400);
 ok('Переключение модели на графике работает', await page.$eval('#work', el => el.querySelectorAll('svg.chart').length > 0));
 await page.screenshot({ path: SHOTS + '07-risk.png' });
+
+/* ---------------------------------------------- 8b. чувствительность */
+await page.click('.nav-tab[data-view="management"]');
+await sleep(1200);
+ok('Карточка чувствительности на месте', (await page.$$('.sens-card')).length === 1);
+const gridCells = await page.$$eval('.sens-card .sens-tbl', ts => ts.map(t => t.querySelectorAll('tbody td').length));
+ok('Две сетки «цена × объём» по 25 ячеек', gridCells.length === 2 && gridCells.every(n => n === 25), gridCells.join(' / '));
+ok('Tornado содержит плечи рычагов', (await page.$$('.sens-tor-row')).length === 6, (await page.$$('.sens-tor-row')).length + ' строк');
+const beText = await page.$$eval('.sens-be-v', els => els.map(e => e.textContent));
+ok('Точка безубыточности и ЗФП посчитаны', beText.length === 4 && beText.every(t => /[0-9]/.test(t)), beText.join(' | '));
+await page.screenshot({ path: SHOTS + '07b-sensitivity.png' });
+
+/* --------------------------------------------- 8c. золотые числа сценариев */
+const num = t => Number(String(t).replace(/[\s\u00a0]/g, '').replace(/[−–]/g, '-').replace(',', '.').replace(/[^\d.-]/g, ''));
+const mgRow = async label => page.evaluate(l => {
+  const tr = [...document.querySelectorAll('.mg-grid-2 table.data tbody tr')].find(r => r.innerText.includes(l));
+  return tr ? tr.children[2].innerText : '';
+}, label);
+await page.click('.co-open[data-id="c4"]');
+await sleep(500);
+/* Отчётный год — последний в ряду: через селектор панели параметров,
+   потому что годовые чипы есть не во всех видах. */
+const lastYear = await page.$eval('select[data-param="yearIdx"]', el => String(el.options.length - 1));
+await page.select('select[data-param="yearIdx"]', lastYear);
+await sleep(500);
+await page.click('.nav-tab[data-view="management"]');
+await sleep(1500);
+const np0 = await mgRow('Чистая прибыль');
+ok('Золото: факт по Софтверку — ЧП 177 869', num(np0) === 177869, np0);
+const be0 = await page.$$eval('.sens-be-v', els => els.map(e => e.innerText));
+ok('Золото: точка безубыточности 294 202 и ЗФП 55,6 %',
+  num(be0[0]) === 294202 && Math.abs(num(be0[3]) - 55.6) < 0.05, be0.join(' | '));
+
+const setLever = async (key, v) => {
+  await page.$eval('#p_sc_' + key, (el, val) => { el.value = val; el.dispatchEvent(new Event('input', { bubbles: true })); }, v);
+  await sleep(500);
+};
+await page.click('.nav-tab[data-view="dashboard"]');
+await sleep(400);
+await setLever('sales', '65');
+await page.click('.nav-tab[data-view="management"]');
+await sleep(1300);
+const np65 = await mgRow('Чистая прибыль');
+const rate65 = await mgRow('Интегральный рейтинг');
+ok('Золото: выручка 65 % даёт ЧП −9 743', num(np65) === -9743, np65);
+ok('Золото: рейтинг в стрессе — 48', num(rate65) === 48, rate65);
+
+await page.click('.nav-tab[data-view="dashboard"]');
+await sleep(400);
+await setLever('sales', '100');
+await setLever('price', '110');
+await setLever('volume', '90');
+await page.click('.nav-tab[data-view="management"]');
+await sleep(1300);
+const npPV = await mgRow('Чистая прибыль');
+const roePV = await mgRow('ROE');
+ok('Золото: цена 110 % и объём 90 % дают ЧП 181 651', num(npPV) === 181651, npPV);
+ok('Золото: ROE в этом сценарии — 75,4 %', Math.abs(num(roePV) - 75.4) < 0.05, roePV);
+await page.screenshot({ path: SHOTS + '07c-scenario-golden.png' });
+await page.click('[data-act="mg-sc-reset"]');
+await sleep(600);
+
+/* ------------------------------------------- 8d. библиотека сценариев */
+await page.$eval('#p_sc_sales', el => { el.value = '80'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+await sleep(800);
+await page.click('.nav-tab[data-view="management"]');
+await sleep(1300);
+const npStress = await mgRow('Чистая прибыль');
+await page.type('#scenName', 'QA стресс выручки');
+await page.click('[data-act="scen-save"]');
+await sleep(600);
+ok('Сценарий сохраняется в библиотеку', (await page.$$('.scen-item')).length === 1);
+ok('Сценарий записан в localStorage', await page.evaluate(() => {
+  try { return JSON.parse(localStorage.getItem('finspectr.scenarios.v1')).scenarios.length === 1; } catch (e) { return false; }
+}));
+await page.$eval('#p_sc_sales', el => { el.value = '100'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+await sleep(700);
+await page.click('.nav-tab[data-view="management"]');
+await sleep(1100);
+await page.click('.scen-apply');
+await sleep(1300);
+const npApplied = await mgRow('Чистая прибыль');
+ok('Применение сценария возвращает его ЧП', num(npApplied) === num(npStress), npStress + ' → ' + npApplied);
+ok('Сравнение факт / сценарий / дельта: 10 строк', (await page.$$('.cmp-tbl tbody tr')).length === 10, (await page.$$('.cmp-tbl tbody tr')).length + ' строк');
+ok('Водопад изменения ЧП построен', (await page.$$('.wf-col')).length >= 7, (await page.$$('.wf-col')).length + ' столбцов');
+await page.screenshot({ path: SHOTS + '07d-scenario-compare.png' });
+await page.click('[data-act="scen-export"]');
+await sleep(1400);
+const scenFile = readdirSync(DL).find(f => f.includes('scenarios') && f.endsWith('.json'));
+ok('Экспорт сценариев в JSON', !!scenFile, scenFile || 'нет файла');
+if (scenFile) {
+  const scenChooser = page.waitForFileChooser({ timeout: 5000 });
+  await page.click('[data-act="scen-import"]');
+  await (await scenChooser).accept([DL + scenFile]);
+  await sleep(900);
+  const scenToast = await page.evaluate(() => Array.from(document.querySelectorAll('.toast')).map(t => t.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+  ok('Импорт сценариев из JSON', /Импорт сценариев/.test(scenToast), scenToast.slice(0, 90));
+}
+await page.click('[data-act="mg-sc-reset"]');
+await sleep(700);
 
 /* ---------------------------------------------------------- 9. параметры live */
 await page.click('.nav-tab[data-view="dashboard"]');
@@ -482,9 +586,11 @@ ok('Ассистент: до подключения видна настройк�
 
 // Локальный сервер модели подменяем заглушкой: QA не требует запущенного Ollama.
 await page.evaluate(() => {
+  window.__tags = 0;
   window.fetch = function (url) {
     const u = String(url);
     if (u.indexOf('/api/tags') >= 0) {
+      window.__tags++;
       return Promise.resolve(new Response(JSON.stringify({ models: [{ name: 'qa-model:latest' }, { name: 'qa-small:1b' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     }
     if (u.indexOf('/api/chat') >= 0) {
@@ -506,6 +612,64 @@ await sleep(250);
 const asModels = await page.evaluate(() => Array.from(document.querySelectorAll('#asModel option')).map(o => o.value));
 ok('Ассистент: список моделей получен от локального сервера', asModels.join(',') === 'qa-model:latest,qa-small:1b', asModels.join(','));
 
+// Кэш списка моделей: повторный вход в раздел не ждёт сервер, но обновляется в фоне.
+const asCached = await page.evaluate(() => {
+  const before = window.__tags;
+  const dash = document.querySelector('.nav-tab[data-view="dashboard"]');
+  if (dash) dash.click();
+  const nav = document.querySelector('.nav-tab[data-view="assistant"]');
+  if (nav) nav.click();
+  return {
+    before,
+    opts: Array.from(document.querySelectorAll('#asModel option')).map(o => o.value),
+    status: (document.querySelector('.as-status') || {}).textContent || ''
+  };
+});
+ok('Ассистент: при повторном входе список моделей берётся из кэша мгновенно',
+  asCached.opts.join(',') === 'qa-model:latest,qa-small:1b' && asCached.status.indexOf('qa-model:latest') >= 0,
+  asCached.opts.join(',') + ' | ' + asCached.status.trim());
+await sleep(400);
+asCached.after = await page.evaluate(() => ({ tags: window.__tags, opts: Array.from(document.querySelectorAll('#asModel option')).map(o => o.value) }));
+ok('Ассистент: после показа кэша список всё равно обновляется с сервера',
+  asCached.after.tags - asCached.before === 1,
+  'запросов к /api/tags: ' + asCached.before + ' → ' + asCached.after.tags + ' (один запрос на опрос)');
+ok('Ассистент: фоновое обновление не теряет список и выбранную модель',
+  asCached.after.opts.join(',') === 'qa-model:latest,qa-small:1b' &&
+  (await page.$eval('.as-status', el => el.textContent)).indexOf('qa-model:latest') >= 0,
+  asCached.after.opts.join(','));
+
+// Нажатие «Обновить список» во время идущего запроса встаёт в очередь, а не теряется.
+const asQueued = await page.evaluate(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const base = window.fetch;
+  const tags = [];
+  window.fetch = function (url, opts) {
+    if (String(url).indexOf('/api/tags') >= 0) {
+      tags.push(1);
+      return wait(150).then(() => base(url, opts));
+    }
+    return base(url, opts);
+  };
+  const button = () => document.querySelector('[data-act="as-connect"]');
+  button().click();
+  await wait(30);
+  button().click(); // текущий опрос ещё идёт — нажатие должно сохраниться
+  await wait(1200);
+  window.fetch = base;
+  return {
+    requests: tags.length,
+    status: (document.querySelector('.as-status') || {}).textContent || '',
+    opts: Array.from(document.querySelectorAll('#asModel option')).map(o => o.value),
+    note: (document.querySelector('.as-note') || {}).textContent || ''
+  };
+});
+ok('Ассистент: «Обновить список» во время опроса не теряется',
+  asQueued.requests === 2, 'запросов к /api/tags: ' + asQueued.requests + ' (ожидалось 2 — два опроса)');
+// Явное обновление закрывает настройки — список проверяем по статусу и выбранной модели.
+ok('Ассистент: после отложенного обновления выбранная модель сохраняется',
+  asQueued.status.indexOf('qa-model:latest') >= 0 && !asQueued.note,
+  asQueued.status.trim() + (asQueued.note ? ' | ' + asQueued.note : ''));
+
 await page.type('#asInput', 'Что с выручкой?');
 await page.click('[data-act="as-send"]');
 await sleep(800);
@@ -513,10 +677,87 @@ const asChat = await page.$eval('#asChat', el => el.innerText);
 ok('Ассистент: ответ модели приходит потоком в чат', asChat.indexOf('Привет, мир!') >= 0, JSON.stringify(asChat.slice(-60)));
 ok('Ассистент: вопрос пользователя остаётся в переписке', asChat.indexOf('Что с выручкой?') >= 0);
 
+/* «Объяснить»: аналитика передаёт ассистенту готовый вопрос с контекстом. */
+await page.evaluate(() => { const b = document.querySelector('[data-act="view"][data-view="ratios"]'); if (b) b.click(); });
+await sleep(300);
+const ratioExplain = await page.evaluate(() => {
+  const b = document.querySelector('[data-act="ratio-explain"]');
+  if (b) b.click();
+  return !!b;
+});
+await sleep(600);
+const ratioAsk = await page.evaluate(() => ({
+  view: !!document.querySelector('#view-assistant'),
+  last: (Array.from(document.querySelectorAll('.as-msg.user .as-text')).pop() || {}).textContent || ''
+}));
+ok('Ассистент: «Объяснить» у коэффициента открывает раздел с готовым вопросом',
+  ratioExplain && ratioAsk.view && ratioAsk.last.indexOf('Объясни коэффициент') === 0 && ratioAsk.last.indexOf('Норматив:') > 0,
+  ratioAsk.last.slice(0, 90).replace(/\n/g, ' | '));
+
+await page.evaluate(() => { const b = document.querySelector('[data-act="view"][data-view="risk"]'); if (b) b.click(); });
+await sleep(300);
+const riskExplain = await page.evaluate(() => {
+  const b = document.querySelector('[data-act="risk-explain"]');
+  if (b) b.click();
+  return !!b;
+});
+await sleep(600);
+const riskAsk = await page.evaluate(() => (Array.from(document.querySelectorAll('.as-msg.user .as-text')).pop() || {}).textContent || '');
+ok('Ассистент: «Объяснить» у риск-модели передаёт формулу и факторы',
+  riskExplain && riskAsk.indexOf('Объясни результат модели') === 0 && riskAsk.indexOf('Формула:') > 0 && riskAsk.indexOf('зона «') > 0,
+  riskAsk.slice(0, 90).replace(/\n/g, ' | '));
+
+// Сценарная дельта: включаем стресс-сценарий и объясняем изменение из карточки.
+await page.evaluate(() => {
+  const rnd = document.querySelector('[data-act="randomize"]'); if (rnd) rnd.click();
+  const nav = document.querySelector('[data-act="view"][data-view="management"]'); if (nav) nav.click();
+});
+await sleep(500);
+const scenarioExplain = await page.evaluate(() => {
+  const b = document.querySelector('[data-act="scenario-explain"]');
+  if (b) b.click();
+  return !!b;
+});
+await sleep(600);
+const scenarioAsk = await page.evaluate(() => (Array.from(document.querySelectorAll('.as-msg.user .as-text')).pop() || {}).textContent || '');
+ok('Ассистент: «Объяснить дельту» у сценария передаёт рычаги и строки ОФР',
+  scenarioExplain && scenarioAsk.indexOf('Объясни дельту сценария') === 0 && scenarioAsk.indexOf('Активные рычаги:') > 0 && scenarioAsk.indexOf('Δ чистой прибыли') > 0,
+  scenarioAsk.slice(0, 90).replace(/\n/g, ' | '));
+// Вход по кнопке «Объяснить» не должен запускать фоновый опрос моделей: иначе
+// он переводит статус в «Проверяем связь» и перерисовывает раздел перед отправкой.
+const explainPoll = await page.evaluate(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const nav = document.querySelector('[data-act="view"][data-view="ratios"]');
+  if (nav) nav.click();
+  const before = window.__tags;
+  const b = document.querySelector('[data-act="ratio-explain"]');
+  if (b) b.click();
+  await wait(350);
+  return {
+    before: before, after: window.__tags,
+    status: (document.querySelector('.as-status') || {}).textContent || '',
+    last: (Array.from(document.querySelectorAll('.as-msg.user .as-text')).pop() || {}).textContent || ''
+  };
+});
+ok('Ассистент: «Объяснить» не запускает лишний опрос моделей',
+  explainPoll.after === explainPoll.before && explainPoll.last.indexOf('Объясни коэффициент') === 0 && explainPoll.status.indexOf('qa-model:latest') >= 0,
+  'запросов к /api/tags: ' + explainPoll.before + ' → ' + explainPoll.after + ' · ' + explainPoll.status.trim());
+
+// Возвращаем сценарий к факту, чтобы следующие проверки считались без искажений.
+await page.evaluate(() => { const nav = document.querySelector('[data-act="view"][data-view="management"]'); if (nav) nav.click(); });
+await sleep(400);
+await page.evaluate(() => { const b = document.querySelector('[data-act="mg-sc-reset"]'); if (b) b.click(); });
+await sleep(300);
+await page.evaluate(() => { const nav = document.querySelector('[data-act="view"][data-view="assistant"]'); if (nav) nav.click(); });
+await sleep(400);
+
 // Сервер выключен: пользователь видит причину, а не пустой экран.
 await page.evaluate(() => {
   window.fetch = function () { return Promise.reject(new TypeError('Failed to fetch')); };
+  const setup = document.querySelector('.as-head [data-act="as-setup"]');
+  if (setup && !document.querySelector('#asUrl')) setup.click();
 });
+await sleep(200);
 await page.click('[data-act="as-connect"]');
 await sleep(500);
 const asErr = await page.$eval('.as-status', el => el.textContent);

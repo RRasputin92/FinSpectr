@@ -19,11 +19,11 @@ test('index.html совпадает с результатом сборки из 
   );
 });
 
-test('в бандле нет незаполненных плейсхолдеров, три скрипта и стили', async () => {
+test('в бандле нет незаполненных плейсхолдеров, четырнадцать скриптов и стили', async () => {
   const html = await buildHtml();
   assert.doesNotMatch(html, /\{\{[A-Z_]+\}\}/);
-  assert.equal((html.match(/<script>/g) || []).length, 3);
-  assert.equal((html.match(/<\/script>/g) || []).length, 3);
+  assert.equal((html.match(/<script>/g) || []).length, 14);
+  assert.equal((html.match(/<\/script>/g) || []).length, 14);
   assert.equal((html.match(/<style>/g) || []).length, 1);
 
   const css = html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>'));
@@ -33,8 +33,8 @@ test('в бандле нет незаполненных плейсхолдеро
 test('скрипты в бандле побайтово совпадают с src/', async () => {
   const html = await buildHtml();
   const blocks = [...html.matchAll(/<script>\n([\s\S]*?)\n<\/script>/g)].map(m => m[1]);
-  assert.equal(blocks.length, 3);
-  const names = ['engine', 'lib', 'app'];
+  assert.equal(blocks.length, 14);
+  const names = ['data', 'standards', 'economics', 'management', 'sensitivity', 'ratios', 'models', 'seed', 'completeness', 'engine', 'scenario', 'assistant', 'lib', 'app'];
   names.forEach((name, i) => {
     assert.equal(blocks[i], trimEnd(read('src/' + name + '.js')), name + '.js в бандле отличается от src/');
   });

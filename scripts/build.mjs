@@ -33,7 +33,18 @@ export async function buildHtml() {
   const fill = {
     CSS: '\n' + trimEnd(read('src/styles.css')) + '\n',
     INDUSTRY_OPTIONS: await industryOptions(),
+    DATA: '\n' + trimEnd(read('src/data.js')) + '\n',
+    STANDARDS: '\n' + trimEnd(read('src/standards.js')) + '\n',
+    ECONOMICS: '\n' + trimEnd(read('src/economics.js')) + '\n',
+    MANAGEMENT: '\n' + trimEnd(read('src/management.js')) + '\n',
+    SENSITIVITY: '\n' + trimEnd(read('src/sensitivity.js')) + '\n',
+    RATIOS: '\n' + trimEnd(read('src/ratios.js')) + '\n',
+    MODELS: '\n' + trimEnd(read('src/models.js')) + '\n',
+    SEED: '\n' + trimEnd(read('src/seed.js')) + '\n',
+    COMPLETENESS: '\n' + trimEnd(read('src/completeness.js')) + '\n',
     ENGINE: '\n' + trimEnd(read('src/engine.js')) + '\n',
+    SCENARIO: '\n' + trimEnd(read('src/scenario.js')) + '\n',
+    ASSISTANT: '\n' + trimEnd(read('src/assistant.js')) + '\n',
     LIB: '\n' + trimEnd(read('src/lib.js')) + '\n',
     APP: '\n' + trimEnd(read('src/app.js')) + '\n'
   };

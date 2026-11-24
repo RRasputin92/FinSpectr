@@ -313,6 +313,7 @@
     moon: '<path d="M13 9.5A5.6 5.6 0 016.5 3 5.8 5.8 0 1013 9.5z"/>',
     sliders: '<path d="M2 4h8M12 4h2M2 8h3M7 8h7M2 12h6M10 12h4"/><circle cx="11" cy="4" r="1.6"/><circle cx="6" cy="8" r="1.6"/><circle cx="9" cy="12" r="1.6"/>',
     doc: '<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3M6 8h4M6 11h4"/>',
+    book: '<path d="M3 2.6h4.2A1.8 1.8 0 019 4.4v9.2a1.8 1.8 0 00-1.8-1.4H3z"/><path d="M13 2.6H8.8A1.8 1.8 0 007 4.4v9.2a1.8 1.8 0 011.8-1.4H13z"/>',
     table: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6.5h12M6 6.5V13"/>',
     chart: '<path d="M2 13V3M2 13h12"/><path d="M5 10V7M8 10V4M11 10V8"/>',
     shield: '<path d="M8 1.8l5 2v4.4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V3.8z"/><path d="M6 8l1.6 1.6L10.4 6.6"/>',

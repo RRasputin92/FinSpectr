@@ -3,7 +3,7 @@
    ========================================================================== */
 (function () {
   'use strict';
-  const E = window.FinEngine, L = window.FinLib;
+  const E = window.FinEngine, L = window.FinLib, FSN = window.FinSensitivity, SCEN = window.FinScenario, ASH = window.FinAssistant;
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.prototype.slice.call((r || document).querySelectorAll(s));
   const h = L.esc, fmt = L.fmt, P = () => L.PAL;
@@ -18,6 +18,83 @@
   // Компании, которые не удалось восстановить из снимка: показываем один раз при старте.
   let loadDropped = null, loadRaw = null;
 
+  /* ---------------------------------------------------------------- сценарий */
+  // Реестр рычагов и пересчёт живут в src/scenario.js: оттуда же их берут
+  // золотые тесты. Здесь остаются привычные имена и привязка к состоянию:
+  // значения, подписи и диапазоны рычагов не меняются.
+  const SC_LEVERS = SCEN.SC_LEVERS, SC_DEFAULT = SCEN.SC_DEFAULT, SC_HINT = SCEN.SC_HINT;
+  const scNeutral = SCEN.scNeutral, scDefaults = SCEN.scDefaults, scSummary = SCEN.scSummary;
+  const scActive = sc => SCEN.scActive(sc || S.params.scenario);
+
+  /* ------------------------------------------- библиотека сценариев */
+  // Именованные сценарии живут отдельным ключом: они не зависят от компаний
+  // и переживают сброс рабочего места. Снимок рабочего места их не хранит.
+  const SCEN_KEY = 'finspectr.scenarios.v1';
+  let namedScen = [];
+  function loadNamed() {
+    try {
+      const d = JSON.parse(localStorage.getItem(SCEN_KEY) || 'null');
+      const list = Array.isArray(d) ? d : (d && Array.isArray(d.scenarios) ? d.scenarios : []);
+      namedScen = list.filter(s => s && typeof s.id === 'string' && typeof s.name === 'string' && s.levers && typeof s.levers === 'object')
+        .map(s => ({ id: s.id, name: s.name.slice(0, 60), levers: SCEN.sanitizeLevers(s.levers), savedAt: s.savedAt || null }));
+    } catch (e) { namedScen = []; }
+  }
+  function persistNamed() {
+    try { localStorage.setItem(SCEN_KEY, JSON.stringify({ version: 1, scenarios: namedScen })); }
+    catch (e) { toast('Не удалось сохранить сценарии: ' + e.message, 'bad'); }
+  }
+  function saveNamedScenario() {
+    if (!scActive()) { toast('Все рычаги в нейтральных значениях — сохранять нечего', 'info'); return; }
+    const box = $('#scenName');
+    const name = ((box && box.value) || '').trim().slice(0, 60) || 'Сценарий без названия';
+    const dupe = namedScen.find(s => s.name.toLowerCase() === name.toLowerCase());
+    const levers = scDefaults();
+    SC_LEVERS.forEach(l => { levers[l.key] = S.params.scenario[l.key]; });
+    if (dupe) { dupe.levers = levers; dupe.savedAt = new Date().toISOString(); }
+    else namedScen.push({ id: 'sc' + Date.now(), name: name, levers: levers, savedAt: new Date().toISOString() });
+    persistNamed(); renderMain();
+    toast('Сценарий «' + name + '» ' + (dupe ? 'обновлён' : 'сохранён'), 'good');
+  }
+  function applyNamedScenario(id) {
+    const s = namedScen.find(x => x.id === id); if (!s) return;
+    S.params.scenario = SCEN.sanitizeLevers(s.levers);
+    REV++; save(); render();
+    toast('Применён сценарий «' + s.name + '»', 'info');
+  }
+  function deleteNamedScenario(id) {
+    namedScen = namedScen.filter(x => x.id !== id);
+    persistNamed(); renderMain(); toast('Сценарий удалён', 'info');
+  }
+  function exportNamedScenarios() {
+    if (!namedScen.length) { toast('Список сценариев пуст', 'info'); return; }
+    const payload = { version: 1, exported: new Date().toISOString(), scenarios: namedScen };
+    L.download(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), 'finspectr-scenarios.json');
+    toast('Сценарии выгружены в JSON', 'good');
+  }
+  function importNamedScenarios() {
+    pickFile('.json', function (buf) {
+      let d = null;
+      try { d = JSON.parse(L.decodeText(buf)); } catch (e) { throw new Error('Файл не является корректным JSON'); }
+      const list = Array.isArray(d) ? d : (d && Array.isArray(d.scenarios) ? d.scenarios : null);
+      if (!list) throw new Error('Это не файл сценариев ФинСпектр');
+      let added = 0, updated = 0;
+      list.forEach(function (raw, i) {
+        if (!raw || typeof raw.name !== 'string' || !raw.levers || typeof raw.levers !== 'object') return;
+        const name = raw.name.trim().slice(0, 60) || 'Сценарий';
+        const levers = SCEN.sanitizeLevers(raw.levers);
+        const dupe = namedScen.find(s => s.name.toLowerCase() === name.toLowerCase());
+        if (dupe) { dupe.levers = levers; updated++; return; }
+        let id = typeof raw.id === 'string' && raw.id ? raw.id : 'sc' + Date.now() + i;
+        if (namedScen.some(s => s.id === id)) id = 'sc' + Date.now() + i;
+        namedScen.push({ id: id, name: name, levers: levers, savedAt: raw.savedAt || null });
+        added++;
+      });
+      persistNamed(); renderMain();
+      toast('Импорт сценариев: добавлено ' + added + ', обновлено ' + updated, added + updated ? 'good' : 'bad');
+    });
+  }
+  loadNamed();
+
   /* ------------------------------------------------------------------ состояние */
   const S = {
     companies: [], params: E.defaultParams(), activeId: null, view: 'dashboard', yearIdx: 0,
@@ -25,18 +102,25 @@
       search: '', sort: 'rating', filter: 'all', industry: 'all', selected: [],
       savedViews: [], ratioSearch: '', ratioGroup: 'all', ratioStatus: 'all', ratioSort: 'group',
       ratioMode: 'table', ratioOpen: null, stmtSection: 'p1', riskSel: ['altman5', 'taffler', 'irkutsk'],
-      dashRatio: 'ctl', structMode: 'pass', report: { charts: true, appendix: true, recs: true }
+      dashRatio: 'ctl', structMode: 'pass', standard: 'rsbu', report: { charts: true, appendix: true, recs: true },
+      mgmtDupont: { margin: 100, turn: 100, lev: 100 }, mgmtForecast: 'sales', mgmtMethod: 'trend', mgmtHorizon: 3
     },
     undo: [], redo: [], dragId: null, cmdkSel: 0, cmdkItems: []
   };
-  S.params.scenario = { sales: 100, costs: 100, debt: 100 };
+  S.params.scenario = scDefaults();
   let REV = 0;
   let lastEditedCell = ''; // ключ ячейки, для которой уже взят snapshot
   const memo = new Map();
+  // Чувствительность дороже обычного анализа: сетка 5×5 и tornado — это
+  // около сорока пересчётов, поэтому результат живёт до смены сценария.
+  const sensMemo = new Map();
 
   const VIEWS = [
     { id: 'dashboard', name: 'Обзор', icon: 'grid' },
     { id: 'statements', name: 'Отчётность', icon: 'table' },
+    { id: 'standards', name: 'РСБУ / МСФО', icon: 'book' },
+    { id: 'economics', name: 'Экономика', icon: 'pulse' },
+    { id: 'management', name: 'Управление', icon: 'sliders' },
     { id: 'ratios', name: 'Коэффициенты', icon: 'chart' },
     { id: 'risk', name: 'Риск-модели', icon: 'shield' },
     { id: 'report', name: 'Отчёт', icon: 'doc' },
@@ -57,6 +141,12 @@
   const units = () => S.params.units;
   const money = (v, d) => fmt(L.toUnits(v, 'thous', units()), d === undefined ? 0 : d);
   const moneyU = () => L.unitName('thous', units());
+  // Одно форматирование числовых колонок для таблиц и вопросов ассистенту:
+  // деньги — целыми, коэффициенты — с выбранной точностью.
+  const unitFmt = (v, unit) => v == null || !isFinite(v) ? '—' : fmt(L.toUnits(v, unit, units()), unit === 'thous' || unit === 'rub' ? 0 : dec());
+  const unitText = (v, unit) => v == null || !isFinite(v) ? '—' : unitFmt(v, unit) + ' ' + L.unitName(unit, units());
+  const signedFmt = (v, unit) => v == null || !isFinite(v) ? '—' : (v > 0 ? '+' : '') + unitFmt(v, unit);
+  const signedMoney = v => (v > 0 ? '+' : '') + money(v);
   const clone = o => JSON.parse(JSON.stringify(o));
 
   function snapshot(label) {
@@ -125,7 +215,8 @@
       p.weights[k] = n((src.weights || {})[k], 0, 40, E.GROUP_WEIGHTS[k]);
     });
     const sc = (src.scenario && typeof src.scenario === 'object') ? src.scenario : {};
-    p.scenario = { sales: n(sc.sales, 10, 300, 100), costs: n(sc.costs, 10, 300, 100), debt: n(sc.debt, 10, 300, 100) };
+    p.scenario = {};
+    SC_LEVERS.forEach(function (l) { p.scenario[l.key] = n(sc[l.key], l.min, l.max, scNeutral(l)); });
     return p;
   }
   function keepBroken(raw, reason) {
@@ -176,27 +267,10 @@
   }
 
   /* ------------------------------------------------------- анализ с кэшем */
-  function effective(co, idx) {
-    const years = co.years.slice(0, idx + 1).map(y => ({ year: y.year, data: Object.assign({}, y.data), extra: Object.assign({}, y.extra) }));
-    const sc = S.params.scenario;
-    if (sc.sales !== 100 || sc.costs !== 100 || sc.debt !== 100) {
-      const d = years[years.length - 1].data;
-      ['2110'].forEach(k => d[k] = Math.round((d[k] || 0) * sc.sales / 100));
-      ['2120', '2210', '2220'].forEach(k => d[k] = Math.round((d[k] || 0) * sc.costs / 100));
-      const debtBefore = (d['1410'] || 0) + (d['1510'] || 0);
-      ['1410', '1510'].forEach(k => d[k] = Math.round((d[k] || 0) * sc.debt / 100));
-      // Проценты к уплате следуют за долгом: иначе покрытие процентов и ЧП в стрессе завышены.
-      if (sc.debt !== 100) {
-        d['2330'] = Math.round((d['2330'] || 0) * sc.debt / 100);
-        // Занятые деньги приходят на счёт, а не съедают капитал: прирост долга уходит в денежные средства.
-        const delta = (d['1410'] || 0) + (d['1510'] || 0) - debtBefore;
-        if (delta) d['1250'] = Math.max(0, (d['1250'] || 0) + delta);
-      }
-      const n = E.normalize(d);
-      d['2410'] = n['2300'] > 0 ? Math.round(n['2300'] * S.params.taxRate / 100) : 0;
-      E.balancePlug(d);
-    }
-    return Object.assign({}, co, { years: years });
+  // Пересчёт года под сценарий — в модуле, чтобы его можно было проверять
+  // золотыми числами без DOM. Параметры и сценарий берутся из состояния.
+  function effective(co, idx, scenario) {
+    return SCEN.effective(co, idx, S.params, scenario || S.params.scenario);
   }
   function analysisFor(co, idx) {
     if (!co) return null;
@@ -208,6 +282,35 @@
     return a;
   }
   const A = () => { const c = active(); return c ? analysisFor(c, Math.min(S.yearIdx, c.years.length - 1)) : null; };
+  // Чувствительность строится тем же движком: solve() подменяет рычаги в
+  // копии текущего сценария, остальные параметры остаются как есть.
+  function sensitivityFor(co, idx) {
+    if (!co || !FSN) return null;
+    const key = 'sens|' + co.id + '|' + REV + '|' + idx + '|' + paramsSig();
+    if (sensMemo.has(key)) return sensMemo.get(key);
+    if (sensMemo.size > 40) sensMemo.clear();
+    const sc = S.params.scenario;
+    const solve = function (over) {
+      const r = E.analyze(effective(co, idx, Object.assign({}, sc, over || {})), S.params);
+      return { np: r.last.np, ebitda: r.last.ebitda };
+    };
+    // Оси сетки — проценты к текущим цене и объёму, поэтому центральная ячейка
+    // совпадает с текущим сценарием, а не с фактом.
+    const grid = FSN.priceVolumeGrid(function (over) {
+      return solve({ price: sc.price * over.price / 100, volume: sc.volume * over.volume / 100 });
+    }, FSN.PRICE_STEPS, FSN.VOLUME_STEPS);
+    const levers = SC_LEVERS.filter(l => l.pnl).map(l => ({ key: l.key, label: l.label }));
+    const tor = FSN.tornado(levers, FSN.SHIFT, solve);
+    const f = co.years[idx].data;
+    const be = FSN.breakeven({
+      sales: f['2110'] || 0,
+      costs: (f['2120'] || 0) + (f['2210'] || 0) + (f['2220'] || 0),
+      varShare: sc.varShare, price: sc.price, volume: sc.volume
+    });
+    const out = { grid: grid, tornado: tor, breakeven: be };
+    sensMemo.set(key, out);
+    return out;
+  }
 
   /* ------------------------------------------------------------------ тосты */
   function toast(msg, tone, action) {
@@ -339,10 +442,8 @@
       '</div>' +
 
       '<div class="pblock"><div class="pt">' + L.icon('dice', 12) + ' Сценарий «что если»</div>' +
-      slider('sc_sales', 'Выручка', p.scenario.sales, 50, 150, 1, ' %') +
-      slider('sc_costs', 'Затраты', p.scenario.costs, 50, 150, 1, ' %') +
-      slider('sc_debt', 'Кредитный портфель', p.scenario.debt, 50, 200, 1, ' %') +
-      '<div class="hint-box">Сценарий пересчитывает отчётный год: долг балансируется через нераспределённую прибыль, проценты к уплате масштабируются вместе с портфелем. 100 % — фактические данные.</div>' +
+      SC_LEVERS.map(l => slider('sc_' + l.key, l.label, p.scenario[l.key], l.min, l.max, 1, ' %')).join('') +
+      '<div class="hint-box">' + SC_HINT + '</div>' +
       '</div>' +
 
       '<div class="pblock"><div class="pt">' + L.icon('sliders', 12) + ' Нормативы коэффициентов</div>' +
@@ -394,6 +495,30 @@
       '<div class="kpi-v">' + o.value + '<span class="kpi-u">' + h(o.unit || '') + '</span></div>' +
       '<div class="kpi-d"><span class="delta ' + cls + '">' + (d === null ? '—' : (d > 0 ? '▲' : d < 0 ? '▼' : '■') + ' ' + fmt(Math.abs(d), 1) + '%') + '</span>' +
       L.spark(o.series, o.color, 74, 22) + '</div></div>';
+  }
+
+  // Управленческие KPI на «Обзоре»: тот же расчёт, что во вкладке «Управление»,
+  // поэтому светофоры дашборда и контура управления совпадают.
+  function mgmtDashCard(a) {
+    const k = E.managementKpis(a);
+    const items = k.rows.map(function (r) {
+      const col = r.status === 'good' ? 'green' : r.status === 'warn' ? 'amber' : r.status === 'bad' ? 'red' : 'dim';
+      const dev = r.deviation === null ? '—' : (r.deviation > 0 ? '+' : '') + fmt(r.deviation, 1) + ' %';
+      return '<button class="mgd" style="--mg:var(--' + col + ')" data-act="view" data-view="management" ' +
+        'title="' + h(r.name + ' · ' + mgmtTargetText(r) + ' · ' + r.cfo) + '">' +
+        '<span class="mgd-h"><i class="mg-light"></i>' + h(r.short) + '</span>' +
+        '<span class="mgd-v">' + mgmtValue(r.value, r.unit) + '<small>' + (r.unit === 'x' ? '×' : '%') + '</small></span>' +
+        '<span class="mgd-d">' + dev + '</span></button>';
+    }).join('');
+    const bad = k.rows.filter(r => r.status === 'bad').map(r => r.short);
+    return '<div class="card mgd-card"><div class="card-head"><div><h3>' + L.icon('sliders', 15, 'var(--violet)') +
+      'Управленческие KPI</h3><div class="sub">факт ' + a.last.year + ' против целей · KPI-скор ' + k.score + ' / 100</div></div>' +
+      '<button class="btn sm ghost" data-act="view" data-view="management">Контур управления ' + L.icon('trend', 12) + '</button></div>' +
+      '<div class="card-body"><div class="mgd-grid">' + items + '</div>' +
+      '<div class="mgd-foot"><span>В цели <b>' + k.counts.good + '</b></span><span>Пограничных <b>' + k.counts.warn + '</b></span>' +
+      '<span>Вне цели <b>' + k.counts.bad + '</b></span>' +
+      (bad.length ? '<span style="margin-left:auto">Требуют решения: <b>' + h(bad.slice(0, 3).join(', ')) + '</b></span>' : '') +
+      '</div></div></div>';
   }
 
   function viewDashboard() {
@@ -458,10 +583,11 @@
       '<section class="hero">' +
       '<div class="hero-grid"><div>' +
       '<div class="eyebrow"><span class="pulse"></span> Аналитическая сессия · ' + h(c.form || 'ООО') + ' · ' + years[0] + '–' + years[years.length - 1] +
-      (S.params.scenario.sales !== 100 || S.params.scenario.costs !== 100 || S.params.scenario.debt !== 100 ? ' · <span style="color:var(--amber)">СЦЕНАРИЙ</span>' : '') + '</div>' +
+      (scActive() ? ' · <span style="color:var(--amber)">СЦЕНАРИЙ</span>' : '') + '</div>' +
       '<h1>' + h(c.name) + '</h1>' +
       '<div class="hero-meta"><span>ИНН <b>' + h(c.inn) + '</b></span><span>' + h((E.IND_BY_ID[c.industry] || {}).name || '') + '</span><span>' + h(c.region || '') + '</span>' +
-      '<span>Методик в расчёте: <b>' + a.methodologyCount + '</b></span><span>Реальный рост выручки: <b>' + (realGrowth === null ? '—' : fmt(realGrowth, 1) + ' %') + '</b></span></div>' +
+      '<span>Методик в расчёте: <b>' + a.methodologyCount + '</b></span><span>Реальный рост выручки: <b>' + (realGrowth === null ? '—' : fmt(realGrowth, 1) + ' %') + '</b></span>' +
+      '<span title="' + (a.completeness.assumed.length ? 'Не заполнено и принято за ноль: ' + h(a.completeness.assumed.join(', ')) : 'Все вводимые строки заполнены явно') + '">Полнота данных: <b' + (a.completeness.criticalMissing.length ? ' style="color:var(--amber)"' : '') + '>' + a.completeness.filled + '/' + a.completeness.total + '</b>' + (a.completeness.criticalMissing.length ? ' · ' + a.completeness.partial + ' без оценки' : '') + '</span></div>' +
       '<div class="year-chips">' + c.years.map((y, i) => '<button class="year-chip" data-act="year" data-idx="' + i + '" aria-pressed="' + (i === S.yearIdx) + '">' + y.year + '</button>').join('') + '</div>' +
       '<div class="hero-actions">' +
       '<button class="btn primary" data-act="view" data-view="report">' + L.icon('doc', 15) + 'Сформировать отчёт</button>' +
@@ -479,6 +605,8 @@
       '</div></div></div></section>' +
 
       '<div class="kpi-row">' + kpis.map((k, i) => kpi(Object.assign({ i: i }, k))).join('') + '</div>' +
+
+      mgmtDashCard(a) +
 
       '<div class="grid-2">' +
       '<div class="card"><div class="card-head"><div><h3>' + L.icon('chart', 15, 'var(--cyan)') + 'Выручка, EBITDA и прибыль</h3><div class="sub">' + moneyU() + ' · по данным форм №1 и №2</div></div>' +
@@ -575,6 +703,8 @@
     const sec = STMT_SECTIONS.some(s => s.id === S.ui.stmtSection) ? S.ui.stmtSection : 'p1';
     const num = v => v === null || v === undefined || !isFinite(v) ? '—' : money(v);
     const pctCell = v => v === null || v === undefined || !isFinite(v) ? '—' : fmt(v, 1) + ' %';
+    // Пустая ячейка = «не заполнено», а не ноль: 0 пользователь вводит явно.
+    const inputVal = v => (v === undefined || v === null || v === '' ? '' : v);
 
     function rowHtml(l) {
       const isSum = !!l.sum;
@@ -583,7 +713,8 @@
         c.years.map(function (y, i) {
           const v = norms[i][l.code];
           if (isSum) return '<td class="num" style="padding:' + pad + '" data-total="' + l.code + '_' + i + '">' + money(v) + '</td>';
-          return '<td style="padding:2px 4px"><input class="cell' + (l.neg ? ' neg' : '') + '" inputmode="decimal" data-code="' + l.code + '" data-yi="' + i + '" value="' + (y.data[l.code] || 0) + '" aria-label="' + h(l.label) + ' ' + y.year + '"></td>';
+          const rawV = y.data[l.code];
+          return '<td style="padding:2px 4px"><input class="cell' + (l.neg ? ' neg' : '') + (inputVal(rawV) === '' ? ' blank' : '') + '" inputmode="decimal" data-code="' + l.code + '" data-yi="' + i + '" placeholder="0" value="' + inputVal(rawV) + '" aria-label="' + h(l.label) + ' ' + y.year + '"></td>';
         }).join('') + '</tr>';
     }
     function sectionRows(list, title, color) {
@@ -680,7 +811,7 @@
     const extrasTable = '<div class="tbl-wrap" style="max-height:none"><table class="data"><thead><tr><th style="min-width:260px">Дополнительные данные</th>' +
       years.map(y => '<th>' + y + '</th>').join('') + '</tr></thead><tbody>' +
       E.EXTRAS.map(x => '<tr><td>' + h(x.label) + '<span style="color:var(--dim);font-size:11px"> · ' + h(x.hint) + '</span></td>' +
-        c.years.map((y, i) => '<td style="padding:2px 4px"><input class="cell" inputmode="decimal" data-extra="' + x.key + '" data-yi="' + i + '" value="' + (y.extra[x.key] || 0) + '"></td>').join('') + '</tr>').join('') +
+        c.years.map((y, i) => '<td style="padding:2px 4px"><input class="cell' + (inputVal((y.extra || {})[x.key]) === '' ? ' blank' : '') + '" inputmode="decimal" data-extra="' + x.key + '" data-yi="' + i + '" placeholder="0" value="' + inputVal((y.extra || {})[x.key]) + '"></td>').join('') + '</tr>').join('') +
       '</tbody></table></div>';
 
     /* --- проверка взаимоувязки форм --- */
@@ -767,11 +898,546 @@
       '<span style="margin-left:auto;color:var(--dim);font-size:11.5px">Значения в тыс. ₽ · отрицательные статьи вводите положительным числом — знак учтён в формуле</span>' +
       '</div>' +
 
+      '<div class="balance-banner ' + (a.completeness.criticalMissing.length ? 'warn' : 'ok') + '">' +
+      L.icon(a.completeness.criticalMissing.length ? 'warn' : 'check', 16, a.completeness.criticalMissing.length ? 'var(--amber)' : 'var(--green)') +
+      '<b>Заполнено ' + a.completeness.filled + ' из ' + a.completeness.total + ' строк</b>' +
+      (a.completeness.assumed.length
+        ? '<span>' + a.completeness.assumed.length + ' не заполнено — при расчёте принято за ноль</span>'
+        : '<span>Все строки заполнены явно</span>') +
+      (a.completeness.partial
+        ? '<span style="color:var(--amber)">' + a.completeness.partial + ' коэффициентов без оценки</span>'
+        : '') +
+      (a.completeness.extrasAssumed.length
+        ? '<span style="color:var(--dim)">доп. показатели: ' + a.completeness.extrasAssumed.length + ' не задано</span>'
+        : '') +
+      (a.completeness.assumed.length
+        ? '<details style="margin-left:auto;max-width:100%"><summary style="cursor:pointer;color:var(--muted);font-size:11.5px">Какие строки не заполнены</summary>' +
+          '<div style="margin-top:7px;color:var(--text-2);font-size:11.5px;line-height:1.7">' + h(a.completeness.missingLabels.join('; ')) + '</div></details>'
+        : '') +
+      '</div>' +
+
       '<div class="stmt-shell">' + nav +
       '<div class="stmt-body"><div class="sect-title" style="margin-top:0"><h2>' + h(current.name) + '</h2><span class="line"></span><span class="hint">' + h(current.hint) + '</span></div>' +
       bodies[sec] +
       (STMT_NOTES[sec] ? '<div class="hint-box" style="margin-top:12px">' + h(STMT_NOTES[sec]) + '</div>' : '') +
       '</div></div>';
+  }
+
+  /* ========================================================= РСБУ И МСФО */
+  // Переключатель стандарта, таблица маппинга статей и пометка оценочных
+  // пересчётов. Числа РСБУ не пересчитываются: статья МСФО собирается из тех
+  // же строк (слой данных — src/standards.js), а способ переноса говорит,
+  // нужна ли профессиональная корректировка.
+  function viewStandards() {
+    const a = A(); if (!a) return emptyState();
+    const c = active();
+    const idx = Math.min(S.yearIdx, c.years.length - 1);
+    const year = c.years[idx].year;
+    const norm = E.normalize(c.years[idx].data || {});
+    const std = S.ui.standard === 'ifrs' ? 'ifrs' : 'rsbu';
+    const lines = E.standardRows(norm);
+    const stat = E.mappingStats();
+    const M = E.IFRS_METHODS;
+    const info = E.STANDARDS.find(s => s.id === std) || E.STANDARDS[0];
+
+    const badge = l => {
+      const m = M[l.method];
+      const tone = l.method === 'estimated' ? 'warn' : l.method === 'direct' ? 'good' : 'na';
+      return '<span class="st-badge st-' + tone + '">' + h(m.short + ' · ' + m.name) + '</span>';
+    };
+    const srcLabel = l => l.src.length
+      ? l.src.map(p => '<span style="font-family:var(--mono)">' + (p.sign === -1 ? '−' : '') + p.code + '</span> ' + h((E.LINE_BY_CODE[p.code] || {}).label || '')).join('<br>')
+      : '<span style="color:var(--amber)">строки-аналога в РСБУ нет</span>';
+
+    function mapTable(list) {
+      return '<div class="tbl-wrap" style="max-height:none"><table class="data"><thead><tr>' +
+        '<th style="min-width:250px">Статья МСФО</th><th>Ссылка</th><th style="min-width:230px">Строки РСБУ</th>' +
+        '<th>Способ переноса</th><th>' + year + ', тыс. ₽</th><th style="min-width:260px">Комментарий</th></tr></thead><tbody>' +
+        list.map(function (l) {
+          const est = l.method === 'estimated';
+          return '<tr class="' + (l.total ? 'tot-row' : '') + '"><td>' + h(l.name) + '</td>' +
+            '<td style="font-family:var(--mono);font-size:11px;color:var(--dim)">' + h(l.ref) + '</td>' +
+            '<td style="font-size:11.5px;color:var(--text-2);line-height:1.5">' + srcLabel(l) + '</td>' +
+            '<td>' + badge(l) + '</td>' +
+            '<td class="num' + (est ? ' cell-warn' : '') + '">' + (l.value === null ? '—' : (est ? '≈ ' : '') + money(l.value)) + '</td>' +
+            '<td style="font-size:11.5px;color:var(--muted);white-space:normal;line-height:1.5">' + h(l.note) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+
+    const blocks = E.IFRS_STATEMENTS.map(function (s) {
+      const list = lines.filter(l => l.stmt === s.id);
+      return '<div class="sect-title"><h2>' + h(s.name) + '</h2><span class="line"></span>' +
+        '<span class="hint">' + h(s.hint) + '</span></div>' + mapTable(list);
+    }).join('');
+
+    const banner = std === 'ifrs'
+      ? '<div class="balance-banner warn">' + L.icon('warn', 16, 'var(--amber)') +
+        '<b>Стандарт: МСФО · представление из РСБУ</b>' +
+        '<span>Оценочных пересчётов: <b>' + stat.estimated + ' из ' + stat.total + '</b> строк. Суммы перенесены из РСБУ без корректировок и помечены знаком ≈ — перед публикацией отчётности по МСФО их нужно подтвердить.</span>' +
+        '<span style="margin-left:auto;color:var(--dim);font-size:11.5px">Период: ' + year + ' · ' + h(c.name) + '</span></div>'
+      : '<div class="balance-banner ok">' + L.icon('check', 16, 'var(--green)') +
+        '<b>Стандарт: РСБУ</b>' +
+        '<span>Числа анализа берутся из форм №1 и №2 без пересчёта: коэффициенты, модели банкротства и отчёт остаются неизменными. Маппинг ниже показывает, как эти же суммы ложатся в статьи МСФО.</span>' +
+        '<span style="margin-left:auto;color:var(--dim);font-size:11.5px">Период: ' + year + ' · ' + h(c.name) + '</span></div>';
+
+    const adjTable = '<div class="tbl-wrap" style="max-height:none"><table class="data"><thead><tr>' +
+      '<th style="min-width:250px">Оценочный пересчёт</th><th>Стандарт</th><th style="min-width:210px">Затрагивает статьи</th>' +
+      '<th style="min-width:220px">Влияние</th><th style="min-width:280px">Почему нужна оценка</th></tr></thead><tbody>' +
+      E.IFRS_ADJUSTMENTS.map(function (x) {
+        const names = x.lines.map(function (id) { const l = lines.find(v => v.id === id); return h(l ? l.name : id); });
+        return '<tr><td>' + h(x.name) + '</td><td style="font-family:var(--mono);font-size:11px;color:var(--dim)">' + h(x.ref) + '</td>' +
+          '<td style="font-size:11.5px;color:var(--text-2);line-height:1.5">' + names.join('<br>') + '</td>' +
+          '<td style="font-size:11.5px;color:var(--amber);line-height:1.5">' + h(x.effect) + '</td>' +
+          '<td style="font-size:11.5px;color:var(--muted);white-space:normal;line-height:1.5">' + h(x.note) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+
+    return '<div class="toolbar">' +
+      '<div class="seg" style="min-width:240px">' +
+      E.STANDARDS.map(s => '<button data-act="std" data-s="' + s.id + '" aria-pressed="' + (std === s.id) + '">' + L.icon('book', 13) + h(s.name) + '</button>').join('') +
+      '</div>' +
+      '<span style="font-size:11.5px;color:var(--muted)">' + h(info.full) + ' · ' + h(info.basis) + '</span>' +
+      '<div class="sep"></div>' +
+      '<span style="font-size:11.5px;color:var(--dim)">Строк в маппинге: ' + stat.total + ' · прямых ' + stat.direct + ' · агрегация ' + stat.aggregate + ' · оценочных ' + stat.estimated + '</span>' +
+      '<button class="btn sm ghost" data-act="view" data-view="statements">' + L.icon('table', 13) + 'Исходные формы</button>' +
+      '</div>' + banner +
+      blocks +
+      '<div class="sect-title" style="margin-top:18px"><h2>Оценочные пересчёты</h2><span class="line"></span>' +
+      '<span class="hint">' + stat.estimated + ' статей требуют профессионального суждения</span></div>' + adjTable +
+      '<div class="hint-box" style="margin-top:12px">Маппинг — методический ориентир, а не замена учётной политики: он показывает, из каких строк РСБУ собирается каждая статья МСФО и где сумма переносится с допущением.</div>';
+  }
+
+  /* ==================================================== ЭКОНОМИЧЕСКИЙ АНАЛИЗ */
+  // Добавленная стоимость, эффективность ресурсов и производительность.
+  // Показатели считаются из тех же контекстов года, что и коэффициенты, и не
+  // меняют ни их, ни числа РСБУ; слой данных — src/economics.js.
+  function viewEconomics() {
+    const a = A(); if (!a) return emptyState();
+    const c = active();
+    const years = a.ctxs.map(x => x.year);
+    const rows = E.economicRows(a.ctxs);
+    const by = {}; rows.forEach(r => by[r.id] = r);
+    const last = a.last;
+    const pad = S.params.density === 'compact' ? '4px 9px' : S.params.density === 'wide' ? '11px 13px' : '7px 11px';
+
+    const va = by.va, share = by.vaShare, perHead = by.vaPerHead, matReturn = by.materialReturn;
+    const banner = '<div class="balance-banner ' + (va.value > 0 ? 'ok' : 'warn') + '">' + L.icon('pulse', 16, 'var(--' + (va.value > 0 ? 'green' : 'amber') + ')') +
+      '<b>Добавленная стоимость за ' + last.year + '</b>' +
+      '<span>ДС: <b>' + money(va.value) + ' ' + moneyU() + '</b>' + (share.value === null ? '' : ' · ' + fmt(share.value, 1) + ' % выручки') + '</span>' +
+      '<span>На работника: <b>' + (perHead.value === null ? 'нужна численность' : money(perHead.value) + ' ' + L.unitName('rub', units())) + '</b></span>' +
+      '<span>Материалоотдача: <b>' + (matReturn.value === null ? '—' : fmt(matReturn.value, 2) + ' ₽/₽') + '</b></span>' +
+      '<span style="margin-left:auto;color:var(--dim);font-size:11.5px">' + h(c.name) + '</span></div>';
+
+    const chart = '<div class="card" style="padding:14px;margin-bottom:16px">' +
+      '<div class="sect-title" style="margin-top:0"><h2>Созданная и потреблённая стоимость</h2><span class="line"></span>' +
+      '<span class="hint">' + h(moneyU()) + ' по годам</span></div>' +
+      L.lineChart({
+        id: 'econ-va', years: years, height: 210, width: 640, unit: moneyU(), dec: 0,
+        series: [
+          { name: 'Добавленная стоимость', color: P().cyan, values: by.va.values.map(v => L.toUnits(v, 'thous', units())) },
+          { name: 'Материальные затраты', color: P().amber, values: by.material.values.map(v => L.toUnits(v, 'thous', units())) }
+        ]
+      }) + '</div>';
+
+    function table(list) {
+      return '<div class="tbl-wrap" style="max-height:none"><table class="data"><thead><tr>' +
+        '<th style="min-width:290px">Показатель</th><th>Ед.</th>' +
+        years.map(y => '<th>' + y + '</th>').join('') +
+        '<th>Δ год</th>' + (S.params.sparks ? '<th>Тренд</th>' : '') +
+        '<th style="min-width:280px">Комментарий</th></tr></thead><tbody>' +
+        list.map(function (r) {
+          const up = r.delta === null ? null : r.delta > 0;
+          const col = r.delta === null ? 'dim' : (r.dir === 'low' ? !up : up) ? 'green' : 'red';
+          return '<tr><td style="padding:' + pad + '"><div class="rname"><span class="dot" style="background:var(--' + (E.ECON_GROUPS.find(g => g.id === r.grp) || {}).color + ')"></span>' +
+            '<span>' + h(r.name) + '</span><span style="color:var(--dim);font-family:var(--mono);font-size:11px">' + h(r.short) + '</span></div></td>' +
+            '<td style="color:var(--muted);font-size:11px;white-space:nowrap">' + h(L.unitName(r.unit, units())) + '</td>' +
+            r.values.map(function (v, i) {
+              const lastCell = i === r.values.length - 1;
+              return '<td class="num" style="padding:' + pad + (lastCell ? ';font-weight:650' : ';color:var(--text-2)') + '">' + unitFmt(v, r.unit) + '</td>';
+            }).join('') +
+            '<td class="num" style="color:var(--' + col + ')">' + signedFmt(r.delta, r.unit) + '</td>' +
+            (S.params.sparks ? '<td>' + L.spark(r.values.map(v => L.toUnits(v, r.unit, units())), P()[col] || P().dim, 66, 20) + '</td>' : '') +
+            '<td style="font-size:11.5px;color:var(--muted);white-space:normal;line-height:1.5">' + h(r.note) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+
+    const blocks = E.ECON_GROUPS.map(function (g) {
+      return '<div class="sect-title"><h2>' + h(g.name) + '</h2><span class="line"></span>' +
+        '<span class="hint">' + h(g.hint) + '</span></div>' + table(rows.filter(r => r.grp === g.id));
+    }).join('');
+
+    return banner + chart + blocks +
+      '<div class="hint-box" style="margin-top:12px">Добавленная стоимость — выручка минус материальные затраты. Материальные затраты оценены как себестоимость без амортизации: оплата труда в формах №1–№2 отдельной строкой не выделяется, поэтому показатель и производные от него — оценка, а не данные управленческого учёта. Коэффициенты, модели и отчёт считаются по неизменённым суммам РСБУ.</div>';
+  }
+
+  /* ===================================================== УПРАВЛЕНЧЕСКИЙ АНАЛИЗ */
+  // KPI против целей, рычаги DuPont, сценарий «что если», прогноз и записка
+  // для руководства. Всё считается по результатам Модулей 1–2; числа РСБУ,
+  // коэффициенты и модели не пересчитываются — слой данных src/management.js.
+  function mgmtForecast(a) {
+    const defs = {
+      sales: { name: 'Выручка', series: a.ctxs.map(x => x.sales) },
+      ebitda: { name: 'EBITDA', series: a.ctxs.map(x => x.ebitda) },
+      np: { name: 'Чистая прибыль', series: a.ctxs.map(x => x.np) }
+    };
+    const key = defs[S.ui.mgmtForecast] ? S.ui.mgmtForecast : 'sales';
+    const def = defs[key];
+    return {
+      key: key, name: def.name, method: S.ui.mgmtMethod, horizon: S.ui.mgmtHorizon,
+      values: def.series, forecast: E.forecastSeries(def.series, S.ui.mgmtHorizon, S.ui.mgmtMethod),
+      years: a.ctxs.map(x => x.year)
+    };
+  }
+  function mgmtTargetText(k) {
+    const u = k.unit === 'x' ? '×' : '%';
+    const d = k.unit === 'x' ? 2 : 0;
+    if (k.dir === 'range') return 'цель ' + fmt(k.target[0], 2) + '–' + fmt(k.target[1], 2) + ' ' + u;
+    if (k.dir === 'high') return 'цель ≥ ' + fmt(k.target[0], d) + ' ' + u;
+    return 'цель ≤ ' + fmt(k.target[1], d) + ' ' + u;
+  }
+  function mgmtValue(v, unit) {
+    if (v === null || v === undefined || !isFinite(v)) return '—';
+    return fmt(v, unit === 'x' ? 2 : 1);
+  }
+  // Пересчитывает узлы DuPont при движении рычага без полной перерисовки:
+  // иначе ползунок терял бы фокус на каждом шаге.
+  function syncDupont() {
+    const a = A();
+    if (!a || !a.dupont) return;
+    const d = E.applyDupontLevers(a.dupont, S.ui.mgmtDupont);
+    E.MGMT_LEVERS.forEach(function (l) {
+      const v = l.id === 'margin' ? d.margin : l.id === 'turn' ? d.turn : d.lev;
+      const el = $('#mg_val_' + l.id);
+      if (el) el.textContent = fmt(v, l.id === 'margin' ? 1 : 2) + (l.id === 'margin' ? ' %' : ' ×');
+      const lb = $('#mg_lbl_' + l.id);
+      if (lb) lb.textContent = S.ui.mgmtDupont[l.id] + ' %';
+    });
+    const roe = $('#mg_roe_adj');
+    if (roe) roe.textContent = fmt(d.roe, 1) + ' %';
+    const dl = $('#mg_roe_delta');
+    if (dl) {
+      dl.textContent = (d.roe >= a.dupont.roe ? '+' : '') + fmt(d.roe - a.dupont.roe, 1) + ' п. п.';
+      dl.className = d.roe >= a.dupont.roe ? 'mg-dev-up' : 'mg-dev-down';
+    }
+  }
+  function mgmtNoteText(a, k) {
+    const lines = [];
+    lines.push('ФинСпектр · управленческая записка');
+    lines.push(a.company.name + ' · ' + a.last.year + ' · рейтинг ' + a.ratingScore + ' / 100 (' + a.rating.label + ')');
+    lines.push('');
+    lines.push('KPI: в цели ' + k.counts.good + ' из ' + k.rows.length + ', пограничных ' + k.counts.warn + ', вне цели ' + k.counts.bad + ' (KPI-скор ' + k.score + ' / 100).');
+    k.rows.filter(r => r.status !== 'good').slice(0, 5).forEach(function (r) {
+      lines.push('• ' + r.name + ': ' + mgmtValue(r.value, r.unit) + (r.unit === 'x' ? ' ×' : ' %') + ' при ' + mgmtTargetText(r) + ' · ' + r.cfo + '.');
+    });
+    if (scActive()) {
+      lines.push('');
+      lines.push('Сценарий «что если»: ' + scSummary(S.params.scenario).join(', ') + ' к факту.');
+    }
+    if (a.dupont) {
+      const d = E.applyDupontLevers(a.dupont, S.ui.mgmtDupont);
+      lines.push('');
+      lines.push('DuPont: ROE = маржа ' + fmt(d.margin, 1) + ' % × оборачиваемость ' + fmt(d.turn, 2) + ' × рычаг ' + fmt(d.lev, 2) + ' = ' + fmt(d.roe, 1) + ' % (факт ' + fmt(a.dupont.roe, 1) + ' %).');
+    }
+    const f = mgmtForecast(a);
+    if (f.forecast.length) {
+      const m = E.FORECAST_METHODS.find(x => x.id === f.method) || E.FORECAST_METHODS[0];
+      lines.push('');
+      lines.push('Прогноз · ' + m.name.toLowerCase() + ', ' + f.horizon + ' пер.: ' + f.name + ' ' +
+        f.forecast.map((v, i) => (f.years[f.years.length - 1] + i + 1) + ' — ' + money(v)).join(', ') + '.');
+    }
+    const rec = a.conclusions.find(x => x.grp === 'rec');
+    if (rec) {
+      lines.push('');
+      lines.push('Решения: ' + rec.items.slice(0, 3).join(' '));
+    }
+    return lines.join('\n');
+  }
+  /* ------------------------------------------------ чувствительность */
+  // Таблица сетки: строки — объём, столбцы — цена. Цвет ячейки — отклонение
+  // от базовой (100 % / 100 %), которая выделяется рамкой.
+  function sensTable(cap, values, prices, volumes) {
+    const baseVal = values[2] && values[2][2];
+    return '<div class="sens-block"><div class="sens-cap">' + h(cap) + '</div>' +
+      '<div class="tbl-wrap" style="max-height:none"><table class="data sens-tbl"><thead><tr>' +
+      '<th>Объём \\ Цена</th>' +
+      prices.map(p => '<th class="num">' + p + ' %</th>').join('') + '</tr></thead><tbody>' +
+      volumes.map(function (v, ri) {
+        return '<tr><th class="num sens-rh">' + v + ' %</th>' + values[ri].map(function (val, ci) {
+          const d = val - baseVal;
+          const cls = (ri === 2 && ci === 2) ? 'sens-base' : d > 0 ? 'sens-up' : d < 0 ? 'sens-down' : '';
+          return '<td class="num ' + cls + '">' + money(val) + '</td>';
+        }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div></div>';
+  }
+  /* ---------------------------------------- факт / сценарий / дельта */
+  const CMP_LINES = [
+    { code: '2110', name: 'Выручка', inv: false },
+    { code: '2120', name: 'Себестоимость', inv: true },
+    { code: '2210', name: 'Коммерческие расходы', inv: true },
+    { code: '2220', name: 'Управленческие расходы', inv: true },
+    { code: '2200', name: 'Прибыль от продаж', inv: false },
+    { code: '2330', name: 'Проценты к уплате', inv: true },
+    { code: '2300', name: 'Прибыль до налога', inv: false },
+    { code: '2410', name: 'Налог на прибыль', inv: true },
+    { code: '2400', name: 'Чистая прибыль', inv: false }
+  ];
+  /* Строки «факт → сценарий»: одна арифметика для таблицы и вопроса, чтобы
+     дельта в чате не расходилась с экраном. */
+  function scenarioRows(factD, curD) {
+    return CMP_LINES.map(function (l) {
+      const fact = factD[l.code] || 0, cur = curD[l.code] || 0;
+      return { name: l.name, inv: l.inv, fact: fact, cur: cur, delta: cur - fact };
+    });
+  }
+  /* Вопрос о дельте: рычаги, строки ОФР и водопад — всё, что модели нужно
+     знать, не угадывая источник изменения. */
+  function scenarioAsk(a, factD, curD, bridge) {
+    const changes = scenarioRows(factD, curD).filter(r => Math.abs(r.delta) >= 1)
+      .map(r => r.name + ' ' + signedMoney(r.delta)).join('; ');
+    const steps = bridge.steps.filter(s => s.value).map(s => s.label + ' ' + signedMoney(s.value)).join('; ');
+    return 'Объясни дельту сценария «что если» к факту для компании ' + a.company.name + ' (' + a.last.year + ').\n' +
+      'Активные рычаги: ' + scSummary(S.params.scenario).join(', ') + ' к факту.\n' +
+      'Итог: Δ чистой прибыли ' + signedMoney(bridge.delta) + ' ' + moneyU() +
+      ' (факт ' + money(bridge.fact) + ' → сценарий ' + money(bridge.cur) + ').\n' +
+      (changes ? 'Изменения по строкам ОФР: ' + changes + '.\n' : '') +
+      (steps ? 'Водопад: ' + steps + '.\n' : '') +
+      'Какой рычаг дал основной эффект, почему дельта именно такая и что из этого следует для управленческого решения?';
+  }
+  function scenarioCompareCard(factD, curD, factEbitda, curEbitda, bridge) {
+    const row = function (r) {
+      const better = r.inv ? r.delta < 0 : r.delta > 0;
+      const col = Math.abs(r.delta) < 1 ? 'dim' : better ? 'green' : 'red';
+      return '<tr><td>' + h(r.name) + '</td><td class="num">' + money(r.fact) + '</td>' +
+        '<td class="num" style="font-weight:650">' + money(r.cur) + '</td>' +
+        '<td class="num" style="color:var(--' + col + ')">' + (Math.abs(r.delta) < 1 ? '—' : signedMoney(r.delta)) + '</td></tr>';
+    };
+    const table = '<div class="tbl-wrap" style="max-height:none"><table class="data cmp-tbl"><thead><tr>' +
+      '<th>Строка ОФР</th><th class="num">Факт</th><th class="num">Сценарий</th><th class="num">Δ</th></tr></thead><tbody>' +
+      scenarioRows(factD, curD).map(row).join('') +
+      row({ name: 'EBITDA', fact: factEbitda, cur: curEbitda, delta: curEbitda - factEbitda, inv: false }) + '</tbody></table></div>';
+
+    /* Короткий водопад: факт → шаги по строкам ОФР → сценарий. Сумма шагов
+       равна ΔЧП, поэтому последний столбец всегда сходится с таблицей. */
+    const cols = [{ label: 'Факт', v: bridge.fact, from: 0, total: true }];
+    let run = bridge.fact;
+    bridge.steps.forEach(function (s) {
+      cols.push({ label: s.short, v: s.value, from: run, total: false, title: s.label });
+      run += s.value;
+    });
+    cols.push({ label: 'Сценарий', v: bridge.cur, from: 0, total: true });
+    const levels = [];
+    cols.forEach(c => { levels.push(c.from, c.from + c.v); });
+    const min = Math.min.apply(null, levels.concat([0]));
+    const max = Math.max.apply(null, levels.concat([0]));
+    const span = (max - min) || 1;
+    const wf = '<div class="wf">' + cols.map(function (c) {
+      const cls = c.total ? 'total' : c.v >= 0 ? 'up' : 'down';
+      const top = c.from + Math.max(0, c.v);
+      const style = 'bottom:' + ((top - min) / span * 100).toFixed(2) + '%;height:' + (Math.abs(c.v) / span * 100).toFixed(2) + '%';
+      return '<div class="wf-col" title="' + h((c.title || c.label) + ': ' + money(c.v)) + '">' +
+        '<span class="wf-v ' + cls + '">' + (c.total ? '' : (c.v > 0 ? '+' : '')) + L.compact(c.v) + '</span>' +
+        '<div class="wf-track"><i class="wf-bar ' + cls + '" style="' + style + '"></i>' +
+        '<i class="wf-zero" style="bottom:' + ((0 - min) / span * 100).toFixed(2) + '%"></i></div>' +
+        '<span class="wf-k">' + h(c.label) + '</span></div>';
+    }).join('') + '</div>';
+
+    return '<div class="card cmp-card" style="margin-bottom:16px"><div class="card-head"><div><h3>' +
+      L.icon('table', 15, 'var(--cyan)') + 'Факт / сценарий / дельта</h3>' +
+      '<div class="sub">ключевые строки ОФР и EBITDA · Δ ЧП <b style="color:var(--' + (bridge.delta >= 0 ? 'green' : 'red') + ')">' +
+      signedMoney(bridge.delta) + '</b></div></div>' +
+      (scActive() ? '<button class="btn sm ghost" data-act="scenario-explain">' + L.icon('sparkle', 12) + 'Объяснить дельту</button>' : '') +
+      '</div>' +
+      '<div class="card-body"><div class="cmp-grid">' + table + wf + '</div>' +
+      '<div class="hint-box" style="margin-top:10px">Водопад объясняет изменение ЧП: выручка, затраты, проценты и налог, а остаток отнесён к прочим доходам и расходам. При нейтральном сценарии все дельты нулевые.</div></div></div>';
+  }
+  function scenarioLibraryCard() {
+    const items = namedScen.length
+      ? namedScen.map(s => '<div class="scen-item"><button class="chip scen-apply" data-act="scen-apply" data-id="' + s.id + '" title="Применить сценарий">' +
+        L.icon('dice', 11) + h(s.name) + '</button><button class="scen-del" data-act="scen-del" data-id="' + s.id + '" aria-label="Удалить сценарий">×</button></div>').join('')
+      : '<span style="color:var(--dim);font-size:11.5px">Пока пусто: задайте рычаги и сохраните набор.</span>';
+    return '<div class="card scen-card" style="margin-bottom:16px"><div class="card-head"><div><h3>' +
+      L.icon('copy', 15, 'var(--lime)') + 'Сценарии</h3>' +
+      '<div class="sub">наборы рычагов в localStorage · экспорт и импорт JSON</div></div>' +
+      '<div class="scen-io"><button class="btn sm ghost" data-act="scen-export">' + L.icon('download', 12) + 'Экспорт</button>' +
+      '<button class="btn sm ghost" data-act="scen-import">' + L.icon('upload', 12) + 'Импорт</button></div></div>' +
+      '<div class="card-body"><div class="scen-save"><input id="scenName" placeholder="Название сценария" maxlength="60" aria-label="Название сценария">' +
+      '<button class="btn sm primary" data-act="scen-save">' + L.icon('check', 12) + 'Сохранить</button></div>' +
+      '<div class="scen-list">' + items + '</div>' +
+      '<div class="hint-box" style="margin-top:10px">Клик по названию применяет набор рычагов; сохранение с тем же именем обновляет сценарий. Сценарии хранятся в браузере и не попадают в снимок рабочего места.</div></div></div>';
+  }
+
+  function sensitivityCard(sens) {
+    if (!sens) return '';
+    const tor = sens.tornado, be = sens.breakeven;
+    const maxSwing = tor.reduce((m, r) => Math.max(m, Math.abs(r.npHigh), Math.abs(r.npLow)), 0) || 1;
+    const torRows = tor.map(function (r) {
+      const lo = Math.min(r.npDown, r.npUp), hi = Math.max(r.npDown, r.npUp);
+      const left = 50 + lo / maxSwing * 50;
+      const width = Math.max(1.5, (hi - lo) / maxSwing * 50);
+      const cls = hi <= 0 ? 'down' : lo >= 0 ? 'up' : 'mix';
+      return '<div class="sens-tor-row">' +
+        '<span class="sens-tor-k">' + h(r.label) + '</span>' +
+        '<span class="sens-tor-track"><i class="sens-tor-zero"></i>' +
+        '<i class="sens-tor-bar ' + cls + '" style="left:' + left.toFixed(2) + '%;width:' + width.toFixed(2) + '%"></i></span>' +
+        '<span class="sens-tor-v"><b class="' + (r.npLow < 0 ? 'down' : '') + '">' + (r.npLow > 0 ? '+' : '') + money(r.npLow) + '</b>' +
+        ' <b class="' + (r.npHigh > 0 ? 'up' : '') + '">' + (r.npHigh > 0 ? '+' : '') + money(r.npHigh) + '</b></span></div>';
+    }).join('');
+    const tile = function (name, value, unit, extra) {
+      return '<div class="sens-be-tile"><span class="sens-be-k">' + h(name) + '</span>' +
+        '<b class="sens-be-v">' + value + (unit ? '<small>' + unit + '</small>' : '') + '</b>' +
+        (extra ? '<span class="sens-be-n">' + h(extra) + '</span>' : '') + '</div>';
+    };
+    const beTiles = be.reachable
+      ? tile('Точка безубыточности', money(be.beRevenue), '', 'выручка без прибыли') +
+        tile('Безубыточный объём', fmt(be.beVolume, 0), ' %', 'к базовому объёму') +
+        tile('Маржинальный доход', fmt(be.cmRatio, 1), ' %', 'доля в выручке') +
+        tile('Запас финансовой прочности', fmt(be.safety, 1), ' %', 'падение выручки до нуля')
+      : tile('Точка безубыточности', 'не достигается', '', 'маржинальный доход не положителен') +
+        tile('Маржинальный доход', fmt(be.cmRatio, 1), ' %', 'доля в выручке') +
+        tile('Постоянные затраты', money(be.fixed), '', 'не покрываются выручкой') +
+        tile('Запас прочности', '—', '', 'нет точки отсчёта');
+    return '<div class="card sens-card" style="margin-bottom:16px"><div class="card-head"><div><h3>' +
+      L.icon('pulse', 15, 'var(--violet)') + 'Чувствительность · цена, объём, рычаги</h3>' +
+      '<div class="sub">сетка 5×5 к текущему сценарию, tornado ±' + FSN.SHIFT + ' %, точка безубыточности по полным затратам</div></div></div>' +
+      '<div class="card-body">' +
+      '<div class="sens-grids">' + sensTable('Чистая прибыль', sens.grid.np, sens.grid.prices, sens.grid.volumes) +
+      sensTable('EBITDA', sens.grid.ebitda, sens.grid.prices, sens.grid.volumes) + '</div>' +
+      '<div class="sens-tor"><div class="sens-cap">Tornado · отклонение ЧП при сдвиге рычага</div>' +
+      '<div class="sens-tor-head"><span>Рычаг</span><span>−' + FSN.SHIFT + ' % … +' + FSN.SHIFT + ' %</span></div>' +
+      torRows + '</div>' +
+      '<div class="sens-be">' + beTiles + '</div>' +
+      '<div class="hint-box" style="margin-top:10px">Сетка и tornado пересчитывают отчётный год тем же движком: остальные рычаги остаются в текущем положении, поэтому нейтральный сценарий возвращает фактические числа РСБУ. Безубыточность считается по полным затратам (себестоимость, коммерческие и управленческие) с делением на переменную и постоянную часть по доле переменных затрат.</div>' +
+      '</div></div>';
+  }
+
+  function viewManagement() {
+    const a = A(); if (!a) return emptyState();
+    const c = active();
+    const idx = Math.min(S.yearIdx, c.years.length - 1);
+    const k = E.managementKpis(a);
+    const f = mgmtForecast(a);
+    const sc = S.params.scenario;
+    const scOn = scActive();
+    const baseA = scOn ? E.analyze(effective(c, idx, scDefaults()), S.params) : a;
+    const baseEcon = {}; E.economicRows(baseA.ctxs).forEach(r => baseEcon[r.id] = r);
+    const curEcon = {}; E.economicRows(a.ctxs).forEach(r => curEcon[r.id] = r);
+    const dup = a.dupont ? E.applyDupontLevers(a.dupont, S.ui.mgmtDupont) : null;
+    const sens = sensitivityFor(c, idx);
+    const factD = E.normalize(c.years[idx].data);
+    const curD = E.normalize(effective(c, idx).years[idx].data);
+    const bridge = SCEN.npBridge(factD, curD);
+
+    /* ------------------------------------------------------------ KPI */
+    const cards = k.rows.map(function (r) {
+      const col = r.status === 'good' ? 'green' : r.status === 'warn' ? 'amber' : r.status === 'bad' ? 'red' : 'dim';
+      const dev = r.deviation === null ? '—' : (r.deviation > 0 ? '+' : '') + fmt(r.deviation, 1) + ' % к цели';
+      return '<div class="mg-kpi ' + r.status + '">' +
+        '<div class="mg-kpi-h"><span class="mg-light"></span><b>' + h(r.short) + '</b><span class="mg-cfo">' + h(r.cfo) + '</span></div>' +
+        '<div class="mg-kpi-v">' + mgmtValue(r.value, r.unit) + '<span>' + (r.unit === 'x' ? '×' : '%') + '</span></div>' +
+        '<div class="mg-kpi-t">' + h(mgmtTargetText(r)) + ' · <b style="color:var(--' + col + ')">' + dev + '</b></div>' +
+        (S.params.sparks ? '<div class="mg-kpi-s">' + L.spark(r.values, P()[col] || P().dim, 96, 20) + '</div>' : '') +
+        '</div>';
+    }).join('');
+    const worst = k.rows.filter(r => r.status === 'bad').slice(0, 2);
+    const banner = '<div class="balance-banner ' + (k.counts.bad ? 'bad' : k.counts.warn ? 'warn' : 'ok') + '">' +
+      L.icon(k.counts.bad ? 'warn' : 'check', 16, 'var(--' + (k.counts.bad ? 'red' : k.counts.warn ? 'amber' : 'green') + ')') +
+      '<b>KPI в цели: ' + k.counts.good + ' из ' + k.rows.length + '</b>' +
+      '<span>Пограничных: <b>' + k.counts.warn + '</b> · вне цели: <b>' + k.counts.bad + '</b></span>' +
+      (worst.length ? '<span>Требуют решения: <b>' + worst.map(r => h(r.short)).join(', ') + '</b></span>' : '<span>Критических отклонений от целей нет.</span>') +
+      '<span style="margin-left:auto;color:var(--dim);font-size:11.5px">' + h(c.name) + ' · ' + a.last.year + ' · KPI-скор ' + k.score + ' / 100</span></div>';
+
+    /* --------------------------------------------------------- DuPont */
+    const dupBody = (a.dupont && dup)
+      ? '<div class="mg-levers">' + E.MGMT_LEVERS.map(function (l) {
+        const adj = l.id === 'margin' ? dup.margin : l.id === 'turn' ? dup.turn : dup.lev;
+        return '<div class="mg-lever"><div class="mg-lever-k">' + h(l.name) +
+          '<b id="mg_val_' + l.id + '">' + fmt(adj, l.id === 'margin' ? 1 : 2) + (l.id === 'margin' ? ' %' : ' ×') + '</b></div>' +
+          '<div><input type="range" data-mgmt="' + l.id + '" min="70" max="130" step="1" value="' + S.ui.mgmtDupont[l.id] + '" aria-label="' + h(l.name) + '">' +
+          '<div class="mg-lever-h">' + h(l.hint) + ' · <span id="mg_lbl_' + l.id + '">' + S.ui.mgmtDupont[l.id] + ' %</span> к факту</div></div></div>';
+      }).join('') + '</div>' +
+        '<div class="mg-roe"><span>ROE при этих рычагах</span><b id="mg_roe_adj">' + fmt(dup.roe, 1) + ' %</b>' +
+        '<small>факт ' + fmt(a.dupont.roe, 1) + ' % · <span id="mg_roe_delta" class="' + (dup.roe >= a.dupont.roe ? 'mg-dev-up' : 'mg-dev-down') + '">' +
+        (dup.roe >= a.dupont.roe ? '+' : '') + fmt(dup.roe - a.dupont.roe, 1) + ' п. п.</span></small></div>'
+      : '<div class="hint-box">DuPont не рассчитывается: собственный капитал не положителен, поэтому ROE не определён.</div>';
+    const dupCard = '<div class="card"><div class="card-head"><div><h3>' + L.icon('trend', 15, 'var(--cyan)') + 'DuPont · рычаги ROE</h3>' +
+      '<div class="sub">ROE = маржа × оборачиваемость × мультипликатор капитала</div></div>' +
+      '<button class="btn sm ghost" data-act="mg-dup-reset">' + L.icon('reset', 12) + 'К факту</button></div>' +
+      '<div class="card-body">' + dupBody + '</div></div>';
+
+    /* ------------------------------------------------------- сценарий */
+    function mgSlider(l) {
+      return '<div class="ctrl"><label for="mg_sc_' + l.key + '">' + h(l.label) + ' <b id="mg_sclbl_' + l.key + '">' + sc[l.key] + ' %</b></label>' +
+        '<input type="range" id="mg_sc_' + l.key + '" data-mgmt-sc="' + l.key + '" min="' + l.min + '" max="' + l.max + '" step="1" value="' + sc[l.key] + '"></div>';
+    }
+    const sRows = [
+      { name: 'Интегральный рейтинг', b: baseA.ratingScore, c: a.ratingScore, dec: 0 },
+      { name: 'ROE', b: baseA.byId.roe.value, c: a.byId.roe.value, dec: 1, unit: '%' },
+      { name: 'Текущая ликвидность', b: baseA.byId.ctl.value, c: a.byId.ctl.value, dec: 2, unit: '×' },
+      { name: 'Автономия', b: baseA.byId.autonomy.value, c: a.byId.autonomy.value, dec: 2, unit: '×' },
+      { name: 'Чистая прибыль', b: baseA.last.np, c: a.last.np, money: true },
+      { name: 'Добавленная стоимость', b: baseEcon.va.value, c: curEcon.va.value, money: true }
+    ];
+    const sTable = '<div class="tbl-wrap" style="max-height:none"><table class="data"><thead><tr>' +
+      '<th>Показатель</th><th>Факт</th><th>Сценарий</th><th>Δ</th></tr></thead><tbody>' +
+      sRows.map(function (r) {
+        const val = (v) => v === null ? '—' : (r.money ? money(v) : fmt(v, r.dec) + (r.unit || ''));
+        const d = (r.b !== null && r.c !== null) ? r.c - r.b : null;
+        const col = d === null ? 'dim' : d > 0 ? 'green' : d < 0 ? 'red' : 'muted';
+        return '<tr><td>' + h(r.name) + '</td><td class="num">' + val(r.b) + '</td>' +
+          '<td class="num" style="font-weight:650">' + val(r.c) + '</td>' +
+          '<td class="num" style="color:var(--' + col + ')">' + (d === null ? '—' : (d > 0 ? '+' : '') + (r.money ? money(d) : fmt(d, r.dec))) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+    const scCard = '<div class="card"><div class="card-head"><div><h3>' + L.icon('dice', 15, 'var(--amber)') + 'Сценарий «что если»</h3>' +
+      '<div class="sub">' + (scOn ? 'сценарий активен · пересчёт отчётного года' : 'все рычаги в нейтральных значениях') + '</div></div>' +
+      (scOn ? '<button class="btn sm ghost" data-act="mg-sc-reset">' + L.icon('reset', 12) + 'Сбросить</button>' : '') + '</div>' +
+      '<div class="card-body">' + SC_LEVERS.map(mgSlider).join('') +
+      sTable + '<div class="hint-box" style="margin-top:10px">Таблица показывает чувствительность показателей к факту; порядок пересчёта описан в панели параметров.</div></div></div>';
+
+    /* -------------------------------------------------------- прогноз */
+    const fy = f.forecast.map((_, i) => f.years[f.years.length - 1] + i + 1);
+    const histVals = f.values.map(v => L.toUnits(v, 'thous', units()));
+    const fcVals = f.values.map((v, i) => i === f.values.length - 1 ? histVals[i] : null)
+      .concat(f.forecast.map(v => L.toUnits(v, 'thous', units())));
+    const chart = L.lineChart({
+      id: 'mg-fc', years: f.years.concat(fy), height: 230, unit: moneyU(), dec: 0,
+      series: [
+        { name: 'Факт', color: P().cyan, values: histVals.concat(fy.map(() => null)) },
+        { name: 'Прогноз', color: P().lime, values: fcVals }
+      ]
+    });
+    const fTable = f.forecast.length
+      ? '<div class="tbl-wrap" style="max-height:none"><table class="data"><thead><tr><th>Период</th><th>' + h(f.name) + ', ' + h(moneyU()) + '</th><th>Δ к предыдущему</th></tr></thead><tbody>' +
+        f.forecast.map(function (v, i) {
+          const prev = i === 0 ? f.values[f.values.length - 1] : f.forecast[i - 1];
+          const growth = (prev && isFinite(prev) && prev !== 0) ? (v / prev - 1) * 100 : null;
+          return '<tr><td>' + fy[i] + '</td><td class="num" style="font-weight:650">' + money(v) + '</td>' +
+            '<td class="num" style="color:var(--' + (growth === null ? 'dim' : growth >= 0 ? 'green' : 'red') + ')">' +
+            (growth === null ? '—' : (growth > 0 ? '+' : '') + fmt(growth, 1) + ' %') + '</td></tr>';
+        }).join('') + '</tbody></table></div>'
+      : '<div class="hint-box">Для прогноза нужно минимум два периода отчётности: в истории пока ' + f.values.length + '.</div>';
+    const fcCard = '<div class="card" style="margin-bottom:16px"><div class="card-head"><div><h3>' + L.icon('pulse', 15, 'var(--lime)') + 'Прогноз · ' + h(f.name.toLowerCase()) + '</h3>' +
+      '<div class="sub">на ' + f.horizon + ' ' + plural(f.horizon, ['период', 'периода', 'периодов']) + ' вперёд · ' + h((E.FORECAST_METHODS.find(m => m.id === f.method) || {}).name || '') + '</div></div>' +
+      '<select class="bare" data-param="mgForecastMetric">' +
+      [['sales', 'Выручка'], ['ebitda', 'EBITDA'], ['np', 'Чистая прибыль']].map(o => '<option value="' + o[0] + '"' + (f.key === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') +
+      '</select></div><div class="card-body">' +
+      '<div class="mg-fc-controls"><div class="chips" style="margin:0">' + E.FORECAST_METHODS.map(m =>
+        '<button class="chip" data-act="mg-method" data-m="' + m.id + '" aria-pressed="' + (f.method === m.id) + '">' + h(m.name) + '</button>').join('') + '</div>' +
+      '<div class="seg">' + [3, 5].map(n => '<button data-act="mg-horizon" data-h="' + n + '" aria-pressed="' + (f.horizon === n) + '">' + n + ' ' + plural(n, ['период', 'периода', 'периодов']) + '</button>').join('') + '</div></div>' +
+      chart + fTable + '<div class="hint-box" style="margin-top:10px">' + h((E.FORECAST_METHODS.find(m => m.id === f.method) || {}).hint || '') + ' Прогноз — ориентир по тренду, а не бюджет: он не учитывает сезонность и решения менеджмента.</div></div></div>';
+
+    /* --------------------------------------------------------- записка */
+    const note = mgmtNoteText(a, k);
+    const noteCard = '<div class="card"><div class="card-head"><div><h3>' + L.icon('doc', 15, 'var(--violet)') + 'Записка для руководства</h3>' +
+      '<div class="sub">цели, сценарий, DuPont и прогноз одним текстом</div></div>' +
+      '<button class="btn sm ghost" data-act="mg-note">' + L.icon('download', 12) + 'Скачать .txt</button></div>' +
+      '<div class="card-body"><div class="mg-note">' + note.split('\n').filter(Boolean).map(function (line, i) {
+        return '<p' + (i === 0 ? ' style="font-weight:650;color:var(--text)"' : '') + '>' + h(line) + '</p>';
+      }).join('') + '</div></div></div>';
+
+    return banner + '<div class="mg-kpis">' + cards + '</div>' +
+      '<div class="mg-grid-2">' + dupCard + scCard + '</div>' +
+      scenarioLibraryCard() + scenarioCompareCard(factD, curD, baseA.last.ebitda, a.last.ebitda, bridge) +
+      sensitivityCard(sens) + fcCard + noteCard +
+      '<div class="hint-box" style="margin-top:12px">Управленческий контур надстроен над Модулями 1–2: KPI сравниваются с целями, рычаги DuPont и сценарий меняют только интерфейсный расчёт, а коэффициенты, модели и числа РСБУ остаются прежними. Цели заданы в слое данных src/management.js и являются методическими ориентирами, а не утверждённым бюджетом.</div>';
   }
 
   /* =========================================================== КОЭФФИЦИЕНТЫ */
@@ -788,6 +1454,23 @@
     else if (s === 'deviation') rows = rows.slice().sort((x, y) => (x.health === null ? 2 : x.health) - (y.health === null ? 2 : y.health));
     else if (s === 'delta') rows = rows.slice().sort((x, y) => Math.abs(y.delta || 0) - Math.abs(x.delta || 0));
     return rows;
+  }
+
+  /* Вопрос о коэффициенте: берём те же объекты и то же форматирование, что и
+     таблица, поэтому цифры, норматив и оценка совпадают с экраном. */
+  function ratioAsk(a, r) {
+    const years = a.ctxs.map(x => x.year);
+    const unit = L.unitName(r.unit, units());
+    const stName = { good: 'норма', warn: 'внимание', bad: 'риск', na: 'нет данных' }[r.status];
+    const dir = r.dir === 'high' ? 'больше — лучше' : r.dir === 'low' ? 'меньше — лучше' : 'коридор';
+    const delta = r.delta === null ? 'нет базы сравнения' : signedFmt(r.delta, r.unit) + ' ' + unit;
+    return 'Объясни коэффициент «' + r.name + '» (' + r.short + ', ' + E.GROUPS[r.grp].name + ') для компании ' +
+      a.company.name + ', ' + a.last.year + ' год.\n' +
+      'Методика: ' + r.desc + '\n' +
+      'Факт: ' + r.values.map((v, i) => years[i] + ' — ' + unitText(v, r.unit)).join('; ') + '.\n' +
+      'Норматив: ' + E.normLabel(r.norm, r.dir) + ' ' + unit + ' (' + dir + '), оценка: ' + stName + '.\n' +
+      'Δ за последний год: ' + delta + '.\n' +
+      'Что означает уровень, почему он сложился и что проверить в отчётности первым?';
   }
 
   function viewRatios() {
@@ -809,10 +1492,13 @@
         const col = r.status === 'good' ? 'green' : r.status === 'warn' ? 'amber' : r.status === 'bad' ? 'red' : 'dim';
         const open = S.ui.ratioOpen === r.id;
         const cells = r.values.map(function (v, i) {
-          const st = E.statusOf(v, r.norm, r.dir);
+          const partial = r.partialYears[i];
+          const st = partial ? 'na' : E.statusOf(v, r.norm, r.dir);
           const cc = st === 'good' ? 'cell-good' : st === 'warn' ? 'cell-warn' : st === 'bad' ? 'cell-bad' : 'cell-na';
-          return '<td class="num ' + (i === r.values.length - 1 ? cc : '') + '" style="padding:' + pad + (i === r.values.length - 1 ? ';font-weight:650' : ';color:var(--text-2)') + '">' +
-            fmt(L.toUnits(v, r.unit, units()), r.unit === 'thous' || r.unit === 'rub' ? 0 : dec()) + '</td>';
+          const miss = partial && r.missingYears ? r.missingYears[i] : [];
+          const tip = miss && miss.length ? ' title="Неполные данные: не заполнено ' + h(miss.join(', ')) + '"' : '';
+          return '<td class="num ' + (i === r.values.length - 1 ? cc : '') + '"' + tip + ' style="padding:' + pad + (i === r.values.length - 1 ? ';font-weight:650' : ';color:var(--text-2)') + '">' +
+            unitFmt(v, r.unit) + (partial ? ' <span style="color:var(--amber)">*</span>' : '') + '</td>';
         }).join('');
         return '<tr data-act="ratio-open" data-id="' + r.id + '" style="cursor:pointer">' +
           '<td style="padding:' + pad + '"><div class="rname"><span class="info-i" style="color:var(--' + col + ');border-color:var(--' + col + ')">i</span>' +
@@ -820,9 +1506,10 @@
           '<td class="num" style="color:var(--muted)">' + h(E.normLabel(r.norm, r.dir)) + '</td>' +
           (S.params.compareIndustry ? '<td class="bm-cell">' + (r.bm === null ? '—' : fmt(r.bm, dec())) + '</td>' : '') +
           cells +
-          '<td class="num" style="color:var(--' + (r.delta === null ? 'dim' : (r.trend > 0 ? 'green' : r.trend < 0 ? 'red' : 'muted')) + ')">' + (r.delta === null ? '—' : (r.delta > 0 ? '+' : '') + fmt(r.delta, dec())) + '</td>' +
+          '<td class="num" style="color:var(--' + (r.delta === null ? 'dim' : (r.trend > 0 ? 'green' : r.trend < 0 ? 'red' : 'muted')) + ')">' + signedFmt(r.delta, r.unit) + '</td>' +
           (S.params.sparks ? '<td>' + L.spark(r.values.map(v => L.toUnits(v, r.unit, units())), P()[col] || P().dim, 66, 20) + '</td>' : '') +
-          '<td><span class="st-badge st-' + r.status + '">' + stName[r.status] + '</span></td></tr>' +
+          '<td style="white-space:nowrap"><span class="st-badge st-' + r.status + '"' + (r.partial ? ' title="Не заполнено: ' + h(r.missing.join(', ')) + '"' : '') + '>' + (r.partial ? 'неполные' : stName[r.status]) + '</span>' +
+          '<button class="btn sm ghost" data-act="ratio-explain" data-id="' + r.id + '" title="Объяснить в ассистенте" aria-label="Объяснить коэффициент «' + h(r.name) + '»" style="margin-left:6px;padding:2px 6px">' + L.icon('sparkle', 12) + '</button></td></tr>' +
           (open ? '<tr><td colspan="' + (6 + years.length + (S.params.sparks ? 1 : 0) + (S.params.compareIndustry ? 1 : 0)) + '" style="background:var(--surface-2);position:static">' +
             '<div style="display:grid;grid-template-columns:minmax(240px,1fr) minmax(260px,1.2fr);gap:16px;padding:10px 4px;white-space:normal">' +
             '<div><div style="font-size:12.5px;color:var(--text-2);line-height:1.6">' + h(r.desc) + '</div>' +
@@ -839,10 +1526,12 @@
       '<div></div>' + years.map(y => '<div style="text-align:center;font:600 11px/1 var(--mono);color:var(--muted);padding-bottom:6px">' + y + '</div>').join('') +
       rows.map(r => '<div style="display:flex;align-items:center;font-size:12px;padding-right:10px;color:var(--text-2)">' + h(r.short) + ' <span style="color:var(--dim);margin-left:6px;font-size:10.5px">' + h(r.name.slice(0, 28)) + '</span></div>' +
         r.values.map(function (v, i) {
-          const st = E.statusOf(v, r.norm, r.dir);
-          const bg = st === 'good' ? 'color-mix(in srgb, var(--green) 26%, transparent)' : st === 'warn' ? 'color-mix(in srgb, var(--amber) 30%, transparent)' : st === 'bad' ? 'color-mix(in srgb, var(--red) 30%, transparent)' : 'var(--surface-3)';
-          const t = L.tip({ t: r.name + ' · ' + years[i], rows: [['Значение', fmt(v, dec()) + ' ' + L.unitName(r.unit, units()), ''], ['Норматив', E.normLabel(r.norm, r.dir), ''], ['Оценка', stName[st], '']] });
-          return '<div class="heat-cell" data-tip="' + t + '" style="background:' + bg + ';color:var(--' + (st === 'na' ? 'dim' : st === 'good' ? 'green' : st === 'warn' ? 'amber' : 'red') + ')">' + (v === null ? '—' : fmt(L.toUnits(v, r.unit, units()), r.unit === 'thous' ? 0 : 1)) + '</div>';
+          const partial = r.partialYears[i];
+          const st = partial ? 'na' : E.statusOf(v, r.norm, r.dir);
+          const bg = partial ? 'var(--surface-3)' : st === 'good' ? 'color-mix(in srgb, var(--green) 26%, transparent)' : st === 'warn' ? 'color-mix(in srgb, var(--amber) 30%, transparent)' : st === 'bad' ? 'color-mix(in srgb, var(--red) 30%, transparent)' : 'var(--surface-3)';
+          const miss = partial ? r.missingYears[i] : [];
+          const t = L.tip({ t: r.name + ' · ' + years[i], rows: [['Значение', fmt(v, dec()) + ' ' + L.unitName(r.unit, units()), ''], ['Норматив', E.normLabel(r.norm, r.dir), ''], ['Оценка', partial ? 'неполные данные' : stName[st], '']].concat(miss && miss.length ? [['Не заполнено', miss.join(', '), '']] : []) });
+          return '<div class="heat-cell" data-tip="' + t + '" style="background:' + bg + ';color:var(--' + (st === 'na' ? 'dim' : st === 'good' ? 'green' : st === 'warn' ? 'amber' : 'red') + ')">' + (v === null ? '—' : fmt(L.toUnits(v, r.unit, units()), r.unit === 'thous' ? 0 : 1)) + (partial ? '*' : '') + '</div>';
         }).join('')).join('') + '</div></div>';
 
     const counts = { good: a.rows.filter(r => r.status === 'good').length, warn: a.rows.filter(r => r.status === 'warn').length, bad: a.rows.filter(r => r.status === 'bad').length, na: a.rows.filter(r => r.status === 'na').length };
@@ -862,10 +1551,26 @@
       '<button class="btn sm ghost" data-act="export-csv">' + L.icon('download', 13) + 'CSV</button>' +
       '</div>' +
       (rows.length ? (S.ui.ratioMode === 'table' ? table : heat) : '<div class="empty">' + L.icon('search', 34) + '<h3>Показатели не найдены</h3><p>Смягчите фильтры или очистите поиск.</p></div>') +
+      (a.completeness.criticalMissing.length
+        ? '<div class="hint-box" style="margin-top:12px;border-color:color-mix(in srgb, var(--amber) 45%, transparent)"><b style="color:var(--amber)">Без оценки: ' + a.completeness.partial + ' коэффициентов.</b> Не заполнены строки: ' + h(a.completeness.criticalMissing.join(', ')) + '. Значения со звёздочкой показаны справочно: они не входят в группу, балл и рейтинг, пока строки не заполнены (явный 0 тоже считается заполнением).</div>'
+        : '') +
       '<div class="hint-box" style="margin-top:12px">Нормативы — редакционные ориентиры для коммерческих организаций РФ. Включите «Отраслевые нормативы» в панели параметров, чтобы сравнивать со средними по отрасли ' + h((E.IND_BY_ID[a.company.industry] || {}).name || '') + '. Клик по строке раскрывает методику расчёта и график.</div>';
   }
 
   /* ============================================================ РИСК-МОДЕЛИ */
+  // Значение модели — то же форматирование в карточке и в вопросе ассистенту.
+  const modelFmt = m => fmt(m.value, m.unit === '%' ? 1 : 3);
+  // Вопрос о модели: формула, итог, зона и вклад каждого фактора — ровно то,
+  // что видно на карточке, плюс вопрос о смысле результата.
+  function riskAsk(a, m) {
+    const terms = m.terms ? 'Факторы: ' + m.terms.map(t => t.label + ' × ' + fmt(t.w, 3) + ' × ' + fmt(t.x, 3) + ' = ' + fmt(t.c, 3)).join('; ') + '.' : '';
+    const items = m.items ? 'Компоненты: ' + m.items.map(t => t.name + ' ' + (t.v === null ? '—' : fmt(t.v, 2)) +
+      ' (эталон ' + (t.dir === 'high' ? '≥' : '≤') + ' ' + t.good + ')').join('; ') + '.' : '';
+    return 'Объясни результат модели «' + m.name + '» для компании ' + a.company.name + ', ' + a.last.year + ' год: ' +
+      modelFmt(m) + ' ' + m.unit + ', зона «' + m.label + '».\n' +
+      'Формула: ' + m.formula + '.' + (terms ? '\n' + terms : '') + (items ? '\n' + items : '') + '\n' +
+      'Как читать это значение, какой фактор вносит наибольший вклад и какие данные стоит уточнить?';
+  }
   function viewRisk() {
     const a = A(); if (!a) return emptyState();
     const years = a.ctxs.map(x => x.year);
@@ -888,9 +1593,10 @@
       }
       return '<div class="mcard" style="--mc:var(--' + col + ');animation-delay:' + i * 40 + 'ms">' +
         '<div class="mcard-top"><div><h3>' + h(m.name) + '</h3><div class="mcard-formula">' + h(m.formula) + '</div></div>' +
-        '<div class="mcard-val"><b>' + fmt(m.value, m.unit === '%' ? 1 : 3) + '</b><span style="font-size:11px;color:var(--muted)">' + h(m.unit) + '</span>' +
+        '<div class="mcard-val"><b>' + modelFmt(m) + '</b><span style="font-size:11px;color:var(--muted)">' + h(m.unit) + '</span>' +
         '<div class="zone-badge">' + h(m.label) + '</div></div></div>' + inner +
-        '<div class="mnote">' + h(m.note) + '</div></div>';
+        '<div class="mnote">' + h(m.note) + '</div>' +
+        '<div style="padding:0 15px 12px"><button class="btn sm ghost" data-act="risk-explain" data-id="' + m.id + '">' + L.icon('sparkle', 12) + 'Объяснить</button></div></div>';
     }).join('');
 
     const selSeries = S.ui.riskSel.map(function (id, i) {
@@ -939,7 +1645,10 @@
     B.push({
       type: 'callout', tone: a.rating.zone === 2 ? 'good' : a.rating.zone === 1 ? 'warn' : 'bad',
       text: 'Интегральная оценка финансового состояния — ' + a.ratingScore + ' из 100 (' + a.rating.label + ', условный рейтинг ' + a.rating.code + '). ' +
-        a.donor.name + '. По ' + a.models.filter(m => m.zone === 0).length + ' из ' + a.models.length + ' моделей вероятность банкротства высокая.'
+        a.donor.name + '. По ' + a.models.filter(m => m.zone === 0).length + ' из ' + a.models.length + ' моделей вероятность банкротства высокая.' +
+        (a.completeness.criticalMissing.length
+          ? ' Оценка предварительная: не заполнено ' + a.completeness.criticalMissing.length + ' строк, ' + a.completeness.partial + ' коэффициентов оставлены без оценки.'
+          : '')
     });
     // «Изменение»: деньги — темпом (без деления на нулевую базу), коэффициенты — приращением.
     const pr = a.ctxs.length > 1 ? a.ctxs[a.ctxs.length - 2] : null;
@@ -974,6 +1683,24 @@
 
     B.push({ type: 'h2', text: '1. Исходные данные и достоверность' });
     B.push({ type: 'p', text: 'Анализ выполнен по данным бухгалтерской отчётности ' + c.name + ' (ИНН ' + c.inn + ', ' + (E.IND_BY_ID[c.industry] || {}).name + ') за ' + years.join(', ') + ' годы. Все суммы приведены в ' + moneyU() + '. Расчёт выполнен по ' + a.methodologyCount + ' методикам, включая ' + E.RATIOS.length + ' финансовых коэффициентов и ' + a.models.length + ' моделей прогнозирования несостоятельности.' });
+    // Блок достоверности: что заполнено явно, что принято за ноль и какие
+    // показатели из-за этого остались без оценки.
+    B.push({ type: 'h3', text: 'Полнота исходных данных' });
+    B.push({
+      type: 'p',
+      text: 'Заполнено явно ' + a.completeness.filled + ' из ' + a.completeness.total + ' вводимых строк отчётного года' +
+        (a.completeness.assumed.length ? ', ' + a.completeness.assumed.length + ' не заполнено и принято за ноль при расчёте' : ', пустых строк нет') + '. ' +
+        (a.completeness.extrasAssumed.length ? 'Дополнительные показатели не заданы: ' + a.completeness.extrasAssumed.join(', ') + '. ' : '') +
+        (a.completeness.criticalMissing.length
+          ? 'Из-за пропуска значимых строк ' + a.completeness.partial + ' коэффициентов не оценены и не входят в интегральный балл.'
+          : 'Все коэффициенты рассчитаны на заполненных строках.')
+    });
+    if (a.completeness.assumed.length) {
+      B.push({
+        type: 'p',
+        text: 'Не заполнено (принято за ноль): ' + a.completeness.missingLabels.join('; ') + '.'
+      });
+    }
     B.push({
       type: 'table', widths: [4200].concat(years.map(() => Math.floor(5000 / years.length))),
       rows: [['Агрегированный баланс'].concat(years.map(String))].concat(
@@ -1128,13 +1855,15 @@
   // (LM Studio :1234/v1, llama.cpp, vLLM). Настройки и переписка лежат отдельно от
   // рабочего места, чтобы не попадать в экспорт проекта JSON.
   const AS_KEY = 'finspectr.assistant.v1';
-  const AS_PROVIDERS = {
-    ollama: { name: 'Ollama', base: 'http://127.0.0.1:11434', chat: '/api/chat', list: '/api/tags' },
-    openai: { name: 'OpenAI-совместимый', base: 'http://127.0.0.1:1234/v1', chat: '/chat/completions', list: '/models' }
-  };
+  // Провайдеры, проверка связи и загрузка списка моделей живут в src/assistant.js:
+  // оттуда же их берут тесты на мок-сервере. Здесь — состояние интерфейса и
+  // кэш списка моделей парой {items, fetchedAt} с TTL на пять минут.
+  const AS_PROVIDERS = ASH.PROVIDERS;
   const AS = {
-    provider: 'ollama', url: AS_PROVIDERS.ollama.base, model: '', models: [],
-    status: 'off', note: '', messages: [], busy: false, draft: '', setup: true, abort: null
+    provider: 'ollama', url: AS_PROVIDERS.ollama.base, model: '',
+    models: { items: [], fetchedAt: 0 }, latency: null,
+    status: 'off', note: '', messages: [], busy: false, draft: '', setup: true, abort: null,
+    probing: false, pending: false
   };
   const asUrl = path => String(AS.url || '').trim().replace(/\/+$/, '') + path;
   function asSave() {
@@ -1159,7 +1888,10 @@
   function asStatus() {
     if (AS.busy) return 'Модель отвечает…';
     if (AS.status === 'check') return 'Проверяем связь…';
-    if (AS.status === 'ok' && AS.model) return 'Модель: ' + AS.model + ' · локально';
+    if (AS.status === 'ok' && AS.model) {
+      return 'Модель: ' + AS.model + ' · локально' +
+        (typeof AS.latency === 'number' ? ' · ' + AS.latency + ' мс' : '');
+    }
     if (AS.status === 'error') return 'Нет связи с сервером модели';
     return 'Модель не подключена';
   }
@@ -1181,31 +1913,73 @@
     return 'Ты — ассистент финансового аналитика в приложении «ФинСпектр». Отвечай по-русски, кратко и по делу, ' +
       'опираясь на данные ниже. Не выдумывай цифры: если показателя нет — скажи, что его нужно ввести в отчётность.\n\n' + asContext();
   }
-  async function asConnect() {
+  /* Подключение — один запрос к серверу модели: он же проверка связи, он же
+     список моделей и время ответа (loadModels → latencyMs).
+     force — явное «Обновить список»: кэш пропускается, запрос идёт в сервер.
+     Без force свежий кэш (до пяти минут) показывается сразу, а сервер опрашивается
+     в фоне — вход в раздел и открытие настроек не ждут сети. */
+  async function asConnect(force) {
+    // Явное «Обновить список» во время опроса не теряем: ставим в очередь и
+    // повторяем сразу, как только текущий запрос закончится (кэш уже не поможет).
+    if (AS.probing) {
+      if (force) AS.pending = true;
+      return;
+    }
     const field = $('#asUrl');
     if (field) AS.url = field.value.trim() || AS_PROVIDERS[AS.provider].base;
-    AS.status = 'check'; AS.note = '';
+    AS.note = '';
+    const cached = force ? null : ASH.cacheItems(AS.models, Date.now());
+    if (cached && cached.indexOf(AS.model) < 0) AS.model = cached[0];
+    AS.status = cached ? 'ok' : 'check';
     renderMain();
+    AS.probing = true;
     try {
-      const res = await fetch(asUrl(AS_PROVIDERS[AS.provider].list), { headers: { Accept: 'application/json' } });
-      if (!res.ok) throw new Error('Сервер ответил ' + res.status);
-      const data = await res.json();
-      const list = (AS.provider === 'ollama'
-        ? (data.models || []).map(m => m.name || m.model)
-        : (data.data || []).map(m => m.id)).filter(Boolean).sort();
-      if (!list.length) throw new Error('Сервер отвечает, но моделей нет — сначала загрузите модель');
-      AS.models = list;
-      if (list.indexOf(AS.model) < 0) AS.model = list[0];
-      AS.status = 'ok'; AS.setup = false;
-      toast('Подключена локальная модель ' + AS.model, 'good');
+      const fresh = await ASH.loadModels(Object.assign({}, AS_PROVIDERS[AS.provider], { base: AS.url }));
+      AS.latency = fresh.latencyMs;
+      AS.models = { items: fresh.items, fetchedAt: fresh.fetchedAt };
+      if (fresh.items.indexOf(AS.model) < 0) AS.model = fresh.items[0];
+      AS.status = 'ok'; AS.note = '';
+      // Фоновое обновление не трогает открытые настройки и не шумит тостом.
+      if (!cached) { AS.setup = false; toast('Подключена локальная модель ' + AS.model, 'good'); }
     } catch (e) {
-      AS.status = 'error';
-      AS.models = [];
-      AS.note = (e && e.name === 'TypeError')
-        ? 'Нет ответа от ' + AS.url + '. Запустите сервер модели и разрешите адрес приложения (для Ollama: OLLAMA_ORIGINS=* ollama serve).'
-        : ((e && e.message) || 'Не удалось подключиться');
+      if (cached) {
+        // Кэш остаётся рабочим списком — лишь поясняем, почему не обновили.
+        AS.note = (e && e.note) || 'Не удалось обновить список моделей';
+      } else {
+        AS.status = 'error';
+        AS.models = { items: [], fetchedAt: 0 };
+        AS.note = (e && e.note) || (e && e.message) || 'Не удалось подключиться';
+      }
+    } finally {
+      AS.probing = false;
     }
     asSave(); renderMain();
+    if (AS.pending) { AS.pending = false; asConnect(true); }
+  }
+  /* Вход в раздел и открытие настроек: если список моделей уже загружали, кэш
+     отдаёт его мгновенно, а свежесть проверяется в фоне. Пока списка нет —
+     ждём явного «Подключить», чтобы не дёргать сеть без запроса пользователя. */
+  function asRefresh() {
+    if (!AS.models.items.length || AS.busy) return;
+    asConnect(false);
+  }
+  /* Кнопки «Объяснить»: ассистент открывается с готовым вопросом. Вход тихий —
+     фоновый опрос моделей не запускается: он переводит статус в «Проверяем
+     связь» и перерисовывает раздел как раз перед отправкой вопроса. Без
+     подключённой модели вопрос остаётся в поле ввода и видна настройка. */
+  function asExplain(question) {
+    const text = String(question || '').trim();
+    if (!text) return;
+    AS.draft = text;
+    if (S.view !== 'assistant') setView('assistant', { quiet: true });
+    else renderMain();
+    if (AS.status !== 'ok' || !AS.model) {
+      AS.setup = true; renderMain();
+      const box = $('#asInput');
+      if (box) box.focus();
+      return;
+    }
+    if (!AS.busy) asSend(text);
   }
   function asSend(text) {
     if (AS.busy) { if (AS.abort) AS.abort.abort(); return; }
@@ -1228,11 +2002,17 @@
     AS.messages.push(reply);
     asSave(); renderMain();
     const chat = $('#asChat');
-    const bubble = chat ? chat.querySelector('.as-msg.bot:last-child .as-text') : null;
+    let bubble = chat ? chat.querySelector('.as-msg.bot:last-child .as-text') : null;
     asScroll();
     function say(add) {
       if (!add) return;
       reply.content += add;
+      // Перерисовка во время потока (фоновая проверка моделей) заменяет пузырь;
+      // находим актуальный узел, иначе текст замирал бы до конца ответа.
+      if (!bubble || !bubble.isConnected) {
+        const box = $('#asChat');
+        bubble = box ? box.querySelector('.as-msg.bot:last-child .as-text') : null;
+      }
       if (bubble) bubble.textContent = reply.content;
       asScroll();
     }
@@ -1278,11 +2058,11 @@
       '<div class="as-form">' +
       '<div class="form-row"><label>Адрес</label><input id="asUrl" value="' + h(AS.url) + '" spellcheck="false" placeholder="' + cfg.base + '"></div>' +
       '<div class="form-row"><label>Модель</label><select id="asModel">' +
-      (AS.models.length
-        ? AS.models.map(m => '<option' + (m === AS.model ? ' selected' : '') + '>' + h(m) + '</option>').join('')
+      (AS.models.items.length
+        ? AS.models.items.map(m => '<option' + (m === AS.model ? ' selected' : '') + '>' + h(m) + '</option>').join('')
         : '<option value="">— подключитесь, чтобы увидеть список —</option>') +
       '</select></div></div>' +
-      '<button class="btn primary sm" data-act="as-connect">' + L.icon('cycle', 13) + (AS.models.length ? 'Обновить список' : 'Подключить') + '</button>' +
+      '<button class="btn primary sm" data-act="as-connect">' + L.icon('cycle', 13) + (AS.models.items.length ? 'Обновить список' : 'Подключить') + '</button>' +
       (AS.note ? '<div class="as-note">' + h(AS.note) + '</div>' : '') +
       '<div class="hint-box" style="margin-top:11px">Модель работает на этом компьютере, интернет не нужен. Ollama: <code>ollama serve</code> и <code>OLLAMA_ORIGINS=*</code>, чтобы браузер мог обратиться к <code>127.0.0.1:11434</code>. LM Studio: включите локальный сервер и укажите адрес вида <code>http://127.0.0.1:1234/v1</code>.</div>' +
       '</div></div>';
@@ -1307,7 +2087,7 @@
     return '<div class="as-shell">' +
       '<div class="card as-head"><div class="as-head-l">' +
       '<span class="as-badge">' + L.icon('sparkle', 16) + '</span>' +
-      '<div><div class="as-title">Ассистент</div><div class="as-status"><i class="as-dot ' + (AS.status === 'ok' ? 'on' : AS.status === 'error' ? 'err' : '') + '"></i>' + h(asStatus()) + '</div></div>' +
+      '<div><div class="as-title">Ассистент</div><div class="as-status" title="' + (AS.latency !== null ? 'Ответ сервера модели: ' + AS.latency + ' мс' : 'Сервер модели ещё не проверен') + '"><i class="as-dot ' + (AS.status === 'ok' ? 'on' : AS.status === 'error' ? 'err' : AS.status === 'check' ? 'warn' : '') + '"></i>' + h(asStatus()) + '</div></div>' +
       '</div><div class="as-head-r">' +
       (AS.status === 'ok' ? '<button class="btn sm ghost" data-act="as-setup">' + L.icon('sliders', 13) + (AS.setup ? 'Скрыть настройки' : 'Настройки') + '</button>' : '') +
       (AS.messages.length ? '<button class="btn sm ghost" data-act="as-clear">' + L.icon('trash', 13) + 'Очистить</button>' : '') +
@@ -1334,7 +2114,7 @@
   function renderMain() {
     L.TIPS.length = 0;
     const el = $('#work');
-    const map = { dashboard: viewDashboard, statements: viewStatements, ratios: viewRatios, risk: viewRisk, report: viewReport, assistant: viewAssistant };
+    const map = { dashboard: viewDashboard, statements: viewStatements, standards: viewStandards, economics: viewEconomics, management: viewManagement, ratios: viewRatios, risk: viewRisk, report: viewReport, assistant: viewAssistant };
     el.innerHTML = '<div class="view active" id="view-' + S.view + '">' + (map[S.view] || viewDashboard)() + '</div>';
     if (S.view === 'report') revealInit();
     if (S.view === 'assistant') asScroll();
@@ -1357,12 +2137,15 @@
   }
 
   /* ================================================================ ДЕЙСТВИЯ */
-  function setView(v) {
+  function setView(v, opts) {
+    const prev = S.view;
     S.view = v; save();
     render({ params: false });
     $('#workRoot').scrollTop = 0;
     if (location.hash !== '#/' + v) history.replaceState(null, '', '#/' + v);
     closeMobilePanels();
+    // opts.quiet — вход по кнопке «Объяснить»: вопрос уходит сразу, без опроса.
+    if (v === 'assistant' && prev !== v && !(opts && opts.quiet)) asRefresh();
   }
   function closeMobilePanels() { $('#sidebar').classList.remove('show'); $('#params').classList.remove('show'); }
 
@@ -1748,7 +2531,7 @@
     snapshot('сброс параметров');
     const th = S.params.theme;
     S.params = E.defaultParams(); S.params.theme = th;
-    S.params.scenario = { sales: 100, costs: 100, debt: 100 };
+    S.params.scenario = scDefaults();
     save(); render(); toast('Параметры анализа сброшены к базовым', 'good');
   }
   function resetNorms() {
@@ -1758,12 +2541,16 @@
   }
   function randomize() {
     const r = () => Math.random();
-    S.params.scenario = { sales: Math.round(70 + r() * 60), costs: Math.round(80 + r() * 45), debt: Math.round(70 + r() * 80) };
+    S.params.scenario = scDefaults();
+    SC_LEVERS.forEach(function (l) {
+      const v = scNeutral(l) * (0.7 + r() * 0.6);
+      S.params.scenario[l.key] = Math.round(Math.max(l.min, Math.min(l.max, v)));
+    });
     S.params.wacc = Math.round((10 + r() * 18) * 2) / 2;
     S.params.fixedShare = Math.round(20 + r() * 45);
     S.params.inflation = Math.round((3 + r() * 12) * 2) / 2;
     save(); render();
-    toast('Случайный стресс-сценарий применён', 'info', { label: 'Сбросить', fn: () => { S.params.scenario = { sales: 100, costs: 100, debt: 100 }; save(); render(); } });
+    toast('Случайный стресс-сценарий применён', 'info', { label: 'Сбросить', fn: () => { S.params.scenario = scDefaults(); save(); render(); } });
   }
   function resetDemo() {
     snapshot('перезагрузка демо-данных');
@@ -1837,6 +2624,22 @@
         case 'goto-group': S.ui.ratioGroup = t.dataset.g; S.ui.ratioStatus = 'all'; S.ui.ratioSearch = ''; setView('ratios'); render(); break;
         case 'struct': S.ui.structMode = t.dataset.m; renderMain(); break;
         case 'stmt-section': S.ui.stmtSection = t.dataset.s; renderMain(); break;
+        case 'std': S.ui.standard = t.dataset.s === 'ifrs' ? 'ifrs' : 'rsbu'; renderMain(); break;
+        case 'mg-method': S.ui.mgmtMethod = t.dataset.m; renderMain(); break;
+        case 'mg-horizon': S.ui.mgmtHorizon = parseInt(t.dataset.h, 10) === 5 ? 5 : 3; renderMain(); break;
+        case 'mg-dup-reset': S.ui.mgmtDupont = { margin: 100, turn: 100, lev: 100 }; renderMain(); break;
+        case 'mg-sc-reset': S.params.scenario = scDefaults(); REV++; save(); render(); toast('Сценарий сброшен к факту', 'info'); break;
+        case 'scen-save': saveNamedScenario(); break;
+        case 'scen-apply': applyNamedScenario(id); break;
+        case 'scen-del': deleteNamedScenario(id); break;
+        case 'scen-export': exportNamedScenarios(); break;
+        case 'scen-import': importNamedScenarios(); break;
+        case 'mg-note': {
+          const a = A(); if (!a) break;
+          const txt = mgmtNoteText(a, E.managementKpis(a));
+          L.download(new Blob([txt], { type: 'text/plain;charset=utf-8' }), 'finspectr-management-note-' + a.last.year + '.txt');
+          toast('Управленческая записка сохранена', 'good'); break;
+        }
         case 'add-year': {
           const c = active(); snapshot('добавление года');
           const lastY = c.years[c.years.length - 1];
@@ -1884,6 +2687,25 @@
         case 'rmode': S.ui.ratioMode = t.dataset.m; renderMain(); break;
         case 'rsort': S.ui.ratioSort = S.ui.ratioSort === t.dataset.s ? 'group' : t.dataset.s; renderMain(); break;
         case 'ratio-open': S.ui.ratioOpen = S.ui.ratioOpen === id ? null : id; renderMain(); break;
+        case 'ratio-explain': {
+          ev.stopPropagation();
+          const a = A(); const row = a && a.rows.find(x => x.id === id);
+          if (row) asExplain(ratioAsk(a, row));
+          break;
+        }
+        case 'risk-explain': {
+          const a = A(); const m = a && a.models.find(x => x.id === id);
+          if (m) asExplain(riskAsk(a, m));
+          break;
+        }
+        case 'scenario-explain': {
+          const a = A(); const c = active(); if (!a || !c) break;
+          const idx = Math.min(S.yearIdx, c.years.length - 1);
+          const factD = E.normalize(c.years[idx].data);
+          const curD = E.normalize(effective(c, idx).years[idx].data);
+          asExplain(scenarioAsk(a, factD, curD, SCEN.npBridge(factD, curD)));
+          break;
+        }
         case 'risk-sel': {
           const i = S.ui.riskSel.indexOf(id);
           if (i >= 0) S.ui.riskSel.splice(i, 1); else if (S.ui.riskSel.length < 6) S.ui.riskSel.push(id);
@@ -1904,15 +2726,16 @@
         case 'reset-demo': resetDemo(); break;
         case 'cmdk': openCmdk(); break;
         case 'cmdk-run': { const it = S.cmdkItems[parseInt(t.dataset.i, 10)]; closeOverlays(); if (it) it.fn(); break; }
-        case 'as-setup': AS.setup = !AS.setup; renderMain(); break;
+        case 'as-setup': AS.setup = !AS.setup; renderMain(); if (AS.setup) asRefresh(); break;
         case 'as-provider': {
           const p = t.dataset.p;
           if (!AS_PROVIDERS[p] || p === AS.provider) break;
           AS.provider = p; AS.url = AS_PROVIDERS[p].base;
-          AS.model = ''; AS.models = []; AS.status = 'off'; AS.note = '';
+          AS.model = ''; AS.models = { items: [], fetchedAt: 0 }; AS.latency = null;
+          AS.status = 'off'; AS.note = ''; AS.pending = false;
           asSave(); renderMain(); break;
         }
-        case 'as-connect': asConnect(); break;
+        case 'as-connect': asConnect(true); break;
         case 'as-send': asSend(); break;
         case 'as-ask': asSend(t.dataset.q); break;
         case 'as-clear': AS.messages = []; asSave(); renderMain(); toast('Переписка очищена', 'info'); break;
@@ -1938,6 +2761,13 @@
       if (el.dataset.param === 'yearIdx') { S.yearIdx = parseInt(el.value, 10); save(); render(); return; }
       if (el.dataset.param === 'ratioSort') { S.ui.ratioSort = el.value; renderMain(); return; }
       if (el.dataset.param === 'dashRatio') { S.ui.dashRatio = el.value; renderMain(); return; }
+      if (el.dataset.param === 'mgForecastMetric') { S.ui.mgmtForecast = el.value; renderMain(); return; }
+      if (el.dataset.mgmtSc) {
+        const key = el.dataset.mgmtSc;
+        if (!S.params.scenario || S.params.scenario[key] === undefined) return;
+        S.params.scenario[key] = parseFloat(el.value);
+        REV++; save(); renderMain(); return;
+      }
       if (el.classList.contains('cell')) { REV++; save(); renderSidebar(); renderNav(); }
     });
 
@@ -1964,9 +2794,16 @@
         const cellKey = el.dataset.yi + ':' + (el.dataset.code || el.dataset.extra);
         if (cellKey !== lastEditedCell) { snapshot('правка отчётности'); lastEditedCell = cellKey; }
         const raw = el.value.replace(/\s/g, '').replace(',', '.');
-        const val = raw === '' || raw === '-' ? 0 : parseFloat(raw);
-        if (!isFinite(val)) return;
         const yi = parseInt(el.dataset.yi, 10);
+        // Пустое поле удаляет строку: ноль и «не заполнено» — разные состояния.
+        if (raw === '' || raw === '-') {
+          if (el.dataset.code) delete c.years[yi].data[el.dataset.code];
+          else if (el.dataset.extra && c.years[yi].extra) delete c.years[yi].extra[el.dataset.extra];
+          updateTotals();
+          return;
+        }
+        const val = parseFloat(raw);
+        if (!isFinite(val)) return;
         if (el.dataset.code) c.years[yi].data[el.dataset.code] = val;
         else if (el.dataset.extra) { c.years[yi].extra = c.years[yi].extra || {}; c.years[yi].extra[el.dataset.extra] = val; }
         updateTotals();
@@ -1984,6 +2821,18 @@
         const det = el.closest('details.norms');
         if (det) det.querySelector('summary').textContent = normTitle(Object.keys(S.params.norms).length);
         REV++; save(); scheduleRender();
+        return;
+      }
+      if (el.dataset.mgmtSc) {
+        const lb = $('#mg_sclbl_' + el.dataset.mgmtSc);
+        if (lb) lb.textContent = fmt(parseFloat(el.value), 0) + ' %';
+        return;
+      }
+      if (el.dataset.mgmt) {
+        const key = el.dataset.mgmt;
+        if (!S.ui.mgmtDupont || S.ui.mgmtDupont[key] === undefined) return;
+        S.ui.mgmtDupont[key] = parseFloat(el.value) || 100;
+        syncDupont();
         return;
       }
       const pk = el.dataset.param;
