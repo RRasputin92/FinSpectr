@@ -141,6 +141,8 @@
   const units = () => S.params.units;
   const money = (v, d) => fmt(L.toUnits(v, 'thous', units()), d === undefined ? 0 : d);
   const moneyU = () => L.unitName('thous', units());
+  // Подписи пропущенных строк в пометках о полноте: «1250 · Денежные средства».
+  const missText = list => list.map(x => E.COMPLETENESS.labelOf(x)).join('; ');
   // Одно форматирование числовых колонок для таблиц и вопросов ассистенту:
   // деньги — целыми, коэффициенты — с выбранной точностью.
   const unitFmt = (v, unit) => v == null || !isFinite(v) ? '—' : fmt(L.toUnits(v, unit, units()), unit === 'thous' || unit === 'rub' ? 0 : dec());
@@ -1346,6 +1348,13 @@
       '<span style="margin-left:auto;color:var(--dim);font-size:11.5px">' + h(c.name) + ' · ' + a.last.year + ' · KPI-скор ' + k.score + ' / 100</span></div>';
 
     /* --------------------------------------------------------- DuPont */
+    // Незаполненные строки делают разложение справочным: предупреждаем рядом
+    // с числом, а не только в таблице коэффициентов.
+    const dupNote = (a.dupont && a.dupont.partial)
+      ? '<div class="hint-box" style="margin-top:10px">Разложение опирается на незаполненные строки: ' +
+        h(missText(a.dupont.missing)) +
+        '. ROE по факторам справочный — введите эти строки или явный 0.</div>'
+      : '';
     const dupBody = (a.dupont && dup)
       ? '<div class="mg-levers">' + E.MGMT_LEVERS.map(function (l) {
         const adj = l.id === 'margin' ? dup.margin : l.id === 'turn' ? dup.turn : dup.lev;
@@ -1356,7 +1365,7 @@
       }).join('') + '</div>' +
         '<div class="mg-roe"><span>ROE при этих рычагах</span><b id="mg_roe_adj">' + fmt(dup.roe, 1) + ' %</b>' +
         '<small>факт ' + fmt(a.dupont.roe, 1) + ' % · <span id="mg_roe_delta" class="' + (dup.roe >= a.dupont.roe ? 'mg-dev-up' : 'mg-dev-down') + '">' +
-        (dup.roe >= a.dupont.roe ? '+' : '') + fmt(dup.roe - a.dupont.roe, 1) + ' п. п.</span></small></div>'
+        (dup.roe >= a.dupont.roe ? '+' : '') + fmt(dup.roe - a.dupont.roe, 1) + ' п. п.</span></small></div>' + dupNote
       : '<div class="hint-box">DuPont не рассчитывается: собственный капитал не положителен, поэтому ROE не определён.</div>';
     const dupCard = '<div class="card"><div class="card-head"><div><h3>' + L.icon('trend', 15, 'var(--cyan)') + 'DuPont · рычаги ROE</h3>' +
       '<div class="sub">ROE = маржа × оборачиваемость × мультипликатор капитала</div></div>' +
@@ -1741,14 +1750,15 @@
         rows: [['Показатель', 'Норматив'].concat(years.map(String)).concat(['Оценка'])].concat(
           rows.map(r => [cell(r.name)].concat([cell(E.normLabel(r.norm, r.dir))])
             .concat(r.values.map(v => cell(fmt(L.toUnits(v, r.unit, units()), r.unit === 'thous' ? 0 : dec()))))
-            .concat([cell({ good: 'норма', warn: 'внимание', bad: 'риск', na: '—' }[r.status], r.status === 'na' ? null : r.status)])))
+            .concat([cell(r.status === 'na' ? (r.partial ? 'нет данных' : '—') : { good: 'норма', warn: 'внимание', bad: 'риск' }[r.status], r.status === 'na' ? null : r.status)])))
       });
       const cn = a.conclusions.find(x => x.grp === g);
       if (cn) B.push({ type: 'callout', tone: cn.tone, text: cn.text });
     };
     groupSection('liq', 3);
     groupSection('stab', 4);
-    groupSection('prof', 5, a.dupont ? 'Факторное разложение ROE по модели DuPont: ROE = ' + fmt(a.dupont.margin, 2) + ' % (маржа) × ' + fmt(a.dupont.turn, 2) + ' (оборачиваемость активов) × ' + fmt(a.dupont.lev, 2) + ' (мультипликатор капитала) = ' + fmt(a.dupont.roe, 2) + ' %.' : '');
+    groupSection('prof', 5, a.dupont ? 'Факторное разложение ROE по модели DuPont: ROE = ' + fmt(a.dupont.margin, 2) + ' % (маржа) × ' + fmt(a.dupont.turn, 2) + ' (оборачиваемость активов) × ' + fmt(a.dupont.lev, 2) + ' (мультипликатор капитала) = ' + fmt(a.dupont.roe, 2) + ' %.' +
+      (a.dupont.partial ? ' Расчёт опирается на незаполненные строки (' + missText(a.dupont.missing) + '), поэтому факторный ROE справочный.' : '') : '');
     groupSection('act', 6);
     groupSection('flow', 7);
 
@@ -1906,7 +1916,15 @@
       'Показатели в ' + L.unitName('thous', units()) + ': ' + a.ctxs.map(x =>
         x.year + ' — выручка ' + money(x.sales) + ', чистая прибыль ' + money(x.np) +
         ', активы ' + money(x.A) + ', собственный капитал ' + money(x.E)).join('; ') + '.',
-      'Интегральный рейтинг: ' + a.ratingScore + ' из 100 (' + a.rating.label + ').'
+      'Интегральный рейтинг: ' + a.ratingScore + ' из 100 (' + a.rating.label + ').',
+      'Полнота отчётности за ' + a.last.year + ': заполнено ' + a.completeness.filled + ' из ' + a.completeness.total + ' вводимых строк' +
+        (a.completeness.assumed.length
+          ? '; не заполнено и принято за ноль: ' + a.completeness.missingLabels.slice(0, 8).join('; ') +
+            (a.completeness.missingLabels.length > 8 ? ' и ещё ' + (a.completeness.missingLabels.length - 8) : '')
+          : '; пропусков нет') + '.',
+      (a.completeness.partial
+        ? 'Без оценки из-за пропусков: ' + a.completeness.partial + ' коэффициентов. Их значения не называй и напоминай, что данные неполные.'
+        : 'Все коэффициенты рассчитаны на заполненных строках.')
     ].join('\n');
   }
   function asSystem() {

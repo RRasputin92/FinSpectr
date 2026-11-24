@@ -100,6 +100,11 @@
     assetGrowth: { c: ['1600'], p: ['1600'] }
   };
 
+  /* Факторное разложение ROE — не строка таблицы коэффициентов, но такой же
+     расчёт по строкам: чистая прибыль и выручка отчётного года, средние по
+     активам и капиталу; итоги раскрываются до вводимых строк. */
+  const DUPONT = { c: ['2400', '2110', '1600', '1300'], p: ['1600', '1300'] };
+
   const EXTRA_LABEL = {};
   DATA.EXTRAS.forEach(x => { EXTRA_LABEL[x.key] = x.label; });
 
@@ -176,9 +181,8 @@
     return NEED_LEAVES.filter(code => !pres.filled[code]).sort(byCode);
   }
 
-  /** Строки и дополнительные показатели, без которых коэффициент неполный. */
-  function ratioMissing(id, pres, prevPres) {
-    const need = NEEDS[id];
+  /** Строки и дополнительные показатели, без которых расчёт по need неполный. */
+  function missingOfNeed(need, pres, prevPres) {
     if (!need) return [];
     let out = missingOf(need.c, pres);
     if (need.p && prevPres) out = uniq(out.concat(missingOf(need.p, prevPres)));
@@ -186,6 +190,16 @@
       if (!pres.extrasFilled[key]) out.push('@' + key);
     });
     return uniq(out).sort(byCode);
+  }
+
+  /** Строки и дополнительные показатели, без которых коэффициент неполный. */
+  function ratioMissing(id, pres, prevPres) {
+    return missingOfNeed(NEEDS[id], pres, prevPres);
+  }
+
+  /** То же для факторного разложения ROE. */
+  function dupontMissing(pres, prevPres) {
+    return missingOfNeed(DUPONT, pres, prevPres);
   }
 
   function labelOf(code) {
@@ -216,7 +230,7 @@
   const api = {
     INPUTS: INPUTS, TOTAL: INPUTS.length, NEEDS: NEEDS,
     presence: presence, leaves: leaves,
-    ratioMissing: ratioMissing, missingCritical: missingCritical,
+    ratioMissing: ratioMissing, dupontMissing: dupontMissing, missingCritical: missingCritical,
     summary: summary, labelOf: labelOf
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

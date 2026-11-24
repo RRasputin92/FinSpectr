@@ -2314,6 +2314,11 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     assetGrowth: { c: ['1600'], p: ['1600'] }
   };
 
+  /* Факторное разложение ROE — не строка таблицы коэффициентов, но такой же
+     расчёт по строкам: чистая прибыль и выручка отчётного года, средние по
+     активам и капиталу; итоги раскрываются до вводимых строк. */
+  const DUPONT = { c: ['2400', '2110', '1600', '1300'], p: ['1600', '1300'] };
+
   const EXTRA_LABEL = {};
   DATA.EXTRAS.forEach(x => { EXTRA_LABEL[x.key] = x.label; });
 
@@ -2390,9 +2395,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     return NEED_LEAVES.filter(code => !pres.filled[code]).sort(byCode);
   }
 
-  /** Строки и дополнительные показатели, без которых коэффициент неполный. */
-  function ratioMissing(id, pres, prevPres) {
-    const need = NEEDS[id];
+  /** Строки и дополнительные показатели, без которых расчёт по need неполный. */
+  function missingOfNeed(need, pres, prevPres) {
     if (!need) return [];
     let out = missingOf(need.c, pres);
     if (need.p && prevPres) out = uniq(out.concat(missingOf(need.p, prevPres)));
@@ -2400,6 +2404,16 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       if (!pres.extrasFilled[key]) out.push('@' + key);
     });
     return uniq(out).sort(byCode);
+  }
+
+  /** Строки и дополнительные показатели, без которых коэффициент неполный. */
+  function ratioMissing(id, pres, prevPres) {
+    return missingOfNeed(NEEDS[id], pres, prevPres);
+  }
+
+  /** То же для факторного разложения ROE. */
+  function dupontMissing(pres, prevPres) {
+    return missingOfNeed(DUPONT, pres, prevPres);
   }
 
   function labelOf(code) {
@@ -2430,7 +2444,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   const api = {
     INPUTS: INPUTS, TOTAL: INPUTS.length, NEEDS: NEEDS,
     presence: presence, leaves: leaves,
-    ratioMissing: ratioMissing, missingCritical: missingCritical,
+    ratioMissing: ratioMissing, dupontMissing: dupontMissing, missingCritical: missingCritical,
     summary: summary, labelOf: labelOf
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -2508,7 +2522,9 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     const x = y.extra || {};
     // Полнота: пустая ячейка отличается от явного нуля. presence нужен
     // коэффициентам, чтобы не оценивать показатель по незаполненным строкам.
-    const presence = COMP.presence(y.data, x);
+    // Сценарий пересчитывает строки числами; y.basis хранит фактические данные,
+    // поэтому рычаг, умноживший пустую строку, не делает её заполненной.
+    const presence = COMP.presence(y.basis || y.data, x);
     const b = cur, p = cur;
     const A = b['1600'], L = b['1400'] + b['1500'], E = b['1300'];
     const CA = b['1200'], CL = b['1500'], NCA = b['1100'];
@@ -2708,14 +2724,20 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     const ok = tp !== null && ts !== null && ta !== null && tp > ts && ts > ta && ta > 100;
     return { tp: tp, ts: ts, ta: ta, ok: ok, partial: ts !== null && ta !== null && ts > ta && ta > 100 };
   }
-  function dupont(c) {
+  /** Факторное разложение ROE. prevPresence — полнота предыдущего года:
+      средние по активам и капиталу читают строки обоих лет. */
+  function dupont(c, prevPresence) {
     if (c.Eavg <= 0) return null;
     const margin = div(c.np, c.sales), turn = div(c.sales, c.Aavg), lev = div(c.Aavg, c.Eavg);
     if (margin === null || turn === null || lev === null) return null;
     const roe = margin * turn * lev * 100;
     const taxBurden = div(c.np, c.ebt), intBurden = div(c.ebt, c.ebit), opMargin = div(c.ebit, c.sales);
+    // Разложение — такой же расчёт по строкам, как коэффициент: пропуск
+    // делает ROE справочным, а не проверенным.
+    const missing = COMP.dupontMissing(c.presence, prevPresence || null);
     return {
       margin: margin * 100, turn: turn, lev: lev, roe: roe,
+      partial: missing.length > 0, missing: missing,
       five: (taxBurden !== null && intBurden !== null && opMargin !== null) ? { tax: taxBurden, interest: intBurden, margin: opMargin * 100, turn: turn, lev: lev } : null
     };
   }
@@ -2799,6 +2821,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     const rows = ratioRows(ctxs, prm, industryId);
     const byId = {}; rows.forEach(r => byId[r.id] = r);
     const completeness = COMP.summary(ctxs.map(c => c.presence), rows);
+    // Разложение ROE считается один раз: тот же объект уходит и в выводы.
+    const dup = dupont(last, ctxs.length > 1 ? ctxs[ctxs.length - 2].presence : null);
 
     const risk = riskProfile(rows, last, prm);
     const ms = risk.models, dn = risk.donor, sc = risk.score;
@@ -2811,8 +2835,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       models: ms, donor: dn, score: sc, rating: rating, ratingScore: adjusted,
       vertical: vertical(ctxs),
       horizontal: horizontal(ctxs, ['1600', '1100', '1200', '1300', '1400', '1500', '2110', '2100', '2200', '2300', '2400']),
-      golden: gr, dupont: dupont(last), checks: checks,
-      conclusions: conclusions(rows, ms, dn, rating, adjusted, last, ctxs, prm, company),
+      golden: gr, dupont: dup, checks: checks,
+      conclusions: conclusions(rows, ms, dn, rating, adjusted, last, dup, prm, company),
       methodologyCount: RATIOS.length + ms.length + 6
     };
   }
@@ -2834,7 +2858,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   }
   function rv(rows, id, dec) { const r = rows.find(x => x.id === id); return r ? fmtNum(r.value, dec === undefined ? 2 : dec) : '—'; }
 
-  function conclusions(rows, ms, dn, rating, score, last, ctxs, prm, company) {
+  function conclusions(rows, ms, dn, rating, score, last, d, prm, company) {
     const out = [];
     const by = {}; rows.forEach(r => by[r.id] = r);
     const st = id => by[id] ? by[id].status : 'na';
@@ -2870,11 +2894,11 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       tone: stabBad.length ? 'bad' : (rows.some(r => r.grp === 'stab' && r.status === 'warn') ? 'warn' : 'good')
     });
 
-    const d = dupont(last);
     out.push({
       grp: 'prof', title: 'Рентабельность и факторный анализ',
       text: 'ROS ' + rv(rows, 'ros', 1) + ' %, ROA ' + rv(rows, 'roa', 1) + ' %, ROE ' + rv(rows, 'roe', 1) + ' %, ROIC ' + rv(rows, 'roic', 1) + ' % при WACC ' + prm.wacc + ' %. ' +
         (d ? 'Разложение DuPont: ROE = маржа ' + fmtNum(d.margin, 1) + ' % × оборачиваемость ' + fmtNum(d.turn, 2) + ' × мультипликатор капитала ' + fmtNum(d.lev, 2) + '. ' : '') +
+        (d && d.partial ? 'Факторный ROE справочный: не заполнено ' + d.missing.map(COMP.labelOf).join(', ') + '. ' : '') +
         (by.spread.value !== null ? (by.spread.value > 0 ? 'Спред ROIC − WACC положительный (' + fmtNum(by.spread.value, 1) + ' п. п.) — бизнес создаёт стоимость. ' : 'Спред ROIC − WACC отрицательный (' + fmtNum(by.spread.value, 1) + ' п. п.) — доходность ниже стоимости капитала, стоимость разрушается. ') : '') +
         'EVA ' + fmtNum(by.eva.value) + ' тыс. ₽.',
       tone: st('roe') === 'bad' || (by.spread.value !== null && by.spread.value < 0) ? 'bad' : (st('ros') === 'warn' ? 'warn' : 'good')
@@ -3204,6 +3228,9 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     const sc = Object.assign(scDefaults(), scenario || {});
     // Нейтраль: отчётный год отдаётся как есть, ни одна строка не пересчитывается.
     if (!scActive(sc)) return Object.assign({}, company, { years: years });
+    // basis — фактические данные года: полнота считается по ним, иначе строка,
+    // которую рычаг умножил, выглядела бы заполненной, даже если её не вводили.
+    years[years.length - 1].basis = company.years[idx].data;
     const d = years[years.length - 1].data;
     const vol = sc.volume / 100;
     // Выручка раскладывается на цену и объём; затраты следуют за объёмом только
@@ -4524,6 +4551,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   const units = () => S.params.units;
   const money = (v, d) => fmt(L.toUnits(v, 'thous', units()), d === undefined ? 0 : d);
   const moneyU = () => L.unitName('thous', units());
+  // Подписи пропущенных строк в пометках о полноте: «1250 · Денежные средства».
+  const missText = list => list.map(x => E.COMPLETENESS.labelOf(x)).join('; ');
   // Одно форматирование числовых колонок для таблиц и вопросов ассистенту:
   // деньги — целыми, коэффициенты — с выбранной точностью.
   const unitFmt = (v, unit) => v == null || !isFinite(v) ? '—' : fmt(L.toUnits(v, unit, units()), unit === 'thous' || unit === 'rub' ? 0 : dec());
@@ -5729,6 +5758,13 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       '<span style="margin-left:auto;color:var(--dim);font-size:11.5px">' + h(c.name) + ' · ' + a.last.year + ' · KPI-скор ' + k.score + ' / 100</span></div>';
 
     /* --------------------------------------------------------- DuPont */
+    // Незаполненные строки делают разложение справочным: предупреждаем рядом
+    // с числом, а не только в таблице коэффициентов.
+    const dupNote = (a.dupont && a.dupont.partial)
+      ? '<div class="hint-box" style="margin-top:10px">Разложение опирается на незаполненные строки: ' +
+        h(missText(a.dupont.missing)) +
+        '. ROE по факторам справочный — введите эти строки или явный 0.</div>'
+      : '';
     const dupBody = (a.dupont && dup)
       ? '<div class="mg-levers">' + E.MGMT_LEVERS.map(function (l) {
         const adj = l.id === 'margin' ? dup.margin : l.id === 'turn' ? dup.turn : dup.lev;
@@ -5739,7 +5775,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       }).join('') + '</div>' +
         '<div class="mg-roe"><span>ROE при этих рычагах</span><b id="mg_roe_adj">' + fmt(dup.roe, 1) + ' %</b>' +
         '<small>факт ' + fmt(a.dupont.roe, 1) + ' % · <span id="mg_roe_delta" class="' + (dup.roe >= a.dupont.roe ? 'mg-dev-up' : 'mg-dev-down') + '">' +
-        (dup.roe >= a.dupont.roe ? '+' : '') + fmt(dup.roe - a.dupont.roe, 1) + ' п. п.</span></small></div>'
+        (dup.roe >= a.dupont.roe ? '+' : '') + fmt(dup.roe - a.dupont.roe, 1) + ' п. п.</span></small></div>' + dupNote
       : '<div class="hint-box">DuPont не рассчитывается: собственный капитал не положителен, поэтому ROE не определён.</div>';
     const dupCard = '<div class="card"><div class="card-head"><div><h3>' + L.icon('trend', 15, 'var(--cyan)') + 'DuPont · рычаги ROE</h3>' +
       '<div class="sub">ROE = маржа × оборачиваемость × мультипликатор капитала</div></div>' +
@@ -6124,14 +6160,15 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
         rows: [['Показатель', 'Норматив'].concat(years.map(String)).concat(['Оценка'])].concat(
           rows.map(r => [cell(r.name)].concat([cell(E.normLabel(r.norm, r.dir))])
             .concat(r.values.map(v => cell(fmt(L.toUnits(v, r.unit, units()), r.unit === 'thous' ? 0 : dec()))))
-            .concat([cell({ good: 'норма', warn: 'внимание', bad: 'риск', na: '—' }[r.status], r.status === 'na' ? null : r.status)])))
+            .concat([cell(r.status === 'na' ? (r.partial ? 'нет данных' : '—') : { good: 'норма', warn: 'внимание', bad: 'риск' }[r.status], r.status === 'na' ? null : r.status)])))
       });
       const cn = a.conclusions.find(x => x.grp === g);
       if (cn) B.push({ type: 'callout', tone: cn.tone, text: cn.text });
     };
     groupSection('liq', 3);
     groupSection('stab', 4);
-    groupSection('prof', 5, a.dupont ? 'Факторное разложение ROE по модели DuPont: ROE = ' + fmt(a.dupont.margin, 2) + ' % (маржа) × ' + fmt(a.dupont.turn, 2) + ' (оборачиваемость активов) × ' + fmt(a.dupont.lev, 2) + ' (мультипликатор капитала) = ' + fmt(a.dupont.roe, 2) + ' %.' : '');
+    groupSection('prof', 5, a.dupont ? 'Факторное разложение ROE по модели DuPont: ROE = ' + fmt(a.dupont.margin, 2) + ' % (маржа) × ' + fmt(a.dupont.turn, 2) + ' (оборачиваемость активов) × ' + fmt(a.dupont.lev, 2) + ' (мультипликатор капитала) = ' + fmt(a.dupont.roe, 2) + ' %.' +
+      (a.dupont.partial ? ' Расчёт опирается на незаполненные строки (' + missText(a.dupont.missing) + '), поэтому факторный ROE справочный.' : '') : '');
     groupSection('act', 6);
     groupSection('flow', 7);
 
@@ -6289,7 +6326,15 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       'Показатели в ' + L.unitName('thous', units()) + ': ' + a.ctxs.map(x =>
         x.year + ' — выручка ' + money(x.sales) + ', чистая прибыль ' + money(x.np) +
         ', активы ' + money(x.A) + ', собственный капитал ' + money(x.E)).join('; ') + '.',
-      'Интегральный рейтинг: ' + a.ratingScore + ' из 100 (' + a.rating.label + ').'
+      'Интегральный рейтинг: ' + a.ratingScore + ' из 100 (' + a.rating.label + ').',
+      'Полнота отчётности за ' + a.last.year + ': заполнено ' + a.completeness.filled + ' из ' + a.completeness.total + ' вводимых строк' +
+        (a.completeness.assumed.length
+          ? '; не заполнено и принято за ноль: ' + a.completeness.missingLabels.slice(0, 8).join('; ') +
+            (a.completeness.missingLabels.length > 8 ? ' и ещё ' + (a.completeness.missingLabels.length - 8) : '')
+          : '; пропусков нет') + '.',
+      (a.completeness.partial
+        ? 'Без оценки из-за пропусков: ' + a.completeness.partial + ' коэффициентов. Их значения не называй и напоминай, что данные неполные.'
+        : 'Все коэффициенты рассчитаны на заполненных строках.')
     ].join('\n');
   }
   function asSystem() {

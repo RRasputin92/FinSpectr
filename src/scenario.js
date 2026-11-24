@@ -91,6 +91,9 @@
     const sc = Object.assign(scDefaults(), scenario || {});
     // Нейтраль: отчётный год отдаётся как есть, ни одна строка не пересчитывается.
     if (!scActive(sc)) return Object.assign({}, company, { years: years });
+    // basis — фактические данные года: полнота считается по ним, иначе строка,
+    // которую рычаг умножил, выглядела бы заполненной, даже если её не вводили.
+    years[years.length - 1].basis = company.years[idx].data;
     const d = years[years.length - 1].data;
     const vol = sc.volume / 100;
     // Выручка раскладывается на цену и объём; затраты следуют за объёмом только

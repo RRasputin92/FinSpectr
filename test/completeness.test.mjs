@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const E = require('../src/engine.js');
 const C = require('../src/completeness.js');
+const SCEN = require('../src/scenario.js');
 
 const clone = v => JSON.parse(JSON.stringify(v));
 const demo = () => clone(E.seedCompanies()[0]);
@@ -115,6 +116,42 @@ test('CSV помечает неполную оценку вместо стату
   const a = E.analyze(c, params);
   const line = E.csvOf(a, params).split('\r\n').find(l => l.indexOf('cal;') === 0);
   assert.ok(line.endsWith(';неполные данные'), line);
+});
+
+test('DuPont: пропуск строки делает факторное разложение неполным', () => {
+  const c = demo();
+  const ok = E.analyze(c, params).dupont;
+  assert.equal(ok.partial, false, 'на заполненных данных разложение полное');
+  assert.deepEqual(ok.missing, []);
+
+  // 2400 и 2300 — итоги ОФР: они раскрываются до вводимых строк, поэтому
+  // удаляем первичную строку, из которой складывается чистая прибыль.
+  delete c.years[c.years.length - 1].data['2330'];
+  const a = E.analyze(c, params);
+  assert.equal(a.dupont.partial, true, 'ЧП считается из строк ОФР');
+  assert.ok(a.dupont.missing.includes('2330'), 'причина названа');
+  assert.ok(a.dupont.roe !== null, 'значение остаётся справочным');
+  assert.ok(a.conclusions.find(x => x.grp === 'prof').text.indexOf('справочный') > 0, 'выводы предупреждают');
+});
+
+test('сценарий не превращает пересчитанную пустую строку в заполненную', () => {
+  const c = demo();
+  const idx = c.years.length - 1;
+  delete c.years[idx].data['1250'];
+  delete c.years[idx].data['2410'];
+  const fact = E.analyze(c, params);
+  assert.ok(fact.completeness.assumed.includes('1250') && fact.completeness.assumed.includes('2410'), 'исходные пропуски');
+
+  // Рычаги долга и выручки дописывают 1250 и 2410 числами — полнота не должна «улучшиться».
+  const levers = Object.assign(SCEN.scDefaults(), { sales: 120, debt: 150 });
+  const eff = SCEN.effective(c, idx, params, levers);
+  assert.equal(eff.years[idx].basis, c.years[idx].data, 'базой полноты остаётся факт');
+  const a = E.analyze(eff, params);
+  assert.deepEqual(a.completeness.criticalMissing, fact.completeness.criticalMissing, 'значимые пропуски те же');
+  assert.ok(a.completeness.assumed.includes('1250'), 'денежные средства остались пропуском');
+  assert.ok(a.completeness.assumed.includes('2410'), 'налог остался пропуском');
+  assert.equal(a.byId.cal.partial, true, 'коэффициенты на этих строках без оценки');
+  assert.equal(typeof a.last.np, 'number', 'сам сценарий при этом считается');
 });
 
 test('проверка отчётности показывает полноту данных', () => {

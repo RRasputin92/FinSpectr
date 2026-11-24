@@ -68,7 +68,9 @@
     const x = y.extra || {};
     // Полнота: пустая ячейка отличается от явного нуля. presence нужен
     // коэффициентам, чтобы не оценивать показатель по незаполненным строкам.
-    const presence = COMP.presence(y.data, x);
+    // Сценарий пересчитывает строки числами; y.basis хранит фактические данные,
+    // поэтому рычаг, умноживший пустую строку, не делает её заполненной.
+    const presence = COMP.presence(y.basis || y.data, x);
     const b = cur, p = cur;
     const A = b['1600'], L = b['1400'] + b['1500'], E = b['1300'];
     const CA = b['1200'], CL = b['1500'], NCA = b['1100'];
@@ -268,14 +270,20 @@
     const ok = tp !== null && ts !== null && ta !== null && tp > ts && ts > ta && ta > 100;
     return { tp: tp, ts: ts, ta: ta, ok: ok, partial: ts !== null && ta !== null && ts > ta && ta > 100 };
   }
-  function dupont(c) {
+  /** Факторное разложение ROE. prevPresence — полнота предыдущего года:
+      средние по активам и капиталу читают строки обоих лет. */
+  function dupont(c, prevPresence) {
     if (c.Eavg <= 0) return null;
     const margin = div(c.np, c.sales), turn = div(c.sales, c.Aavg), lev = div(c.Aavg, c.Eavg);
     if (margin === null || turn === null || lev === null) return null;
     const roe = margin * turn * lev * 100;
     const taxBurden = div(c.np, c.ebt), intBurden = div(c.ebt, c.ebit), opMargin = div(c.ebit, c.sales);
+    // Разложение — такой же расчёт по строкам, как коэффициент: пропуск
+    // делает ROE справочным, а не проверенным.
+    const missing = COMP.dupontMissing(c.presence, prevPresence || null);
     return {
       margin: margin * 100, turn: turn, lev: lev, roe: roe,
+      partial: missing.length > 0, missing: missing,
       five: (taxBurden !== null && intBurden !== null && opMargin !== null) ? { tax: taxBurden, interest: intBurden, margin: opMargin * 100, turn: turn, lev: lev } : null
     };
   }
@@ -359,6 +367,8 @@
     const rows = ratioRows(ctxs, prm, industryId);
     const byId = {}; rows.forEach(r => byId[r.id] = r);
     const completeness = COMP.summary(ctxs.map(c => c.presence), rows);
+    // Разложение ROE считается один раз: тот же объект уходит и в выводы.
+    const dup = dupont(last, ctxs.length > 1 ? ctxs[ctxs.length - 2].presence : null);
 
     const risk = riskProfile(rows, last, prm);
     const ms = risk.models, dn = risk.donor, sc = risk.score;
@@ -371,8 +381,8 @@
       models: ms, donor: dn, score: sc, rating: rating, ratingScore: adjusted,
       vertical: vertical(ctxs),
       horizontal: horizontal(ctxs, ['1600', '1100', '1200', '1300', '1400', '1500', '2110', '2100', '2200', '2300', '2400']),
-      golden: gr, dupont: dupont(last), checks: checks,
-      conclusions: conclusions(rows, ms, dn, rating, adjusted, last, ctxs, prm, company),
+      golden: gr, dupont: dup, checks: checks,
+      conclusions: conclusions(rows, ms, dn, rating, adjusted, last, dup, prm, company),
       methodologyCount: RATIOS.length + ms.length + 6
     };
   }
@@ -394,7 +404,7 @@
   }
   function rv(rows, id, dec) { const r = rows.find(x => x.id === id); return r ? fmtNum(r.value, dec === undefined ? 2 : dec) : '—'; }
 
-  function conclusions(rows, ms, dn, rating, score, last, ctxs, prm, company) {
+  function conclusions(rows, ms, dn, rating, score, last, d, prm, company) {
     const out = [];
     const by = {}; rows.forEach(r => by[r.id] = r);
     const st = id => by[id] ? by[id].status : 'na';
@@ -430,11 +440,11 @@
       tone: stabBad.length ? 'bad' : (rows.some(r => r.grp === 'stab' && r.status === 'warn') ? 'warn' : 'good')
     });
 
-    const d = dupont(last);
     out.push({
       grp: 'prof', title: 'Рентабельность и факторный анализ',
       text: 'ROS ' + rv(rows, 'ros', 1) + ' %, ROA ' + rv(rows, 'roa', 1) + ' %, ROE ' + rv(rows, 'roe', 1) + ' %, ROIC ' + rv(rows, 'roic', 1) + ' % при WACC ' + prm.wacc + ' %. ' +
         (d ? 'Разложение DuPont: ROE = маржа ' + fmtNum(d.margin, 1) + ' % × оборачиваемость ' + fmtNum(d.turn, 2) + ' × мультипликатор капитала ' + fmtNum(d.lev, 2) + '. ' : '') +
+        (d && d.partial ? 'Факторный ROE справочный: не заполнено ' + d.missing.map(COMP.labelOf).join(', ') + '. ' : '') +
         (by.spread.value !== null ? (by.spread.value > 0 ? 'Спред ROIC − WACC положительный (' + fmtNum(by.spread.value, 1) + ' п. п.) — бизнес создаёт стоимость. ' : 'Спред ROIC − WACC отрицательный (' + fmtNum(by.spread.value, 1) + ' п. п.) — доходность ниже стоимости капитала, стоимость разрушается. ') : '') +
         'EVA ' + fmtNum(by.eva.value) + ' тыс. ₽.',
       tone: st('roe') === 'bad' || (by.spread.value !== null && by.spread.value < 0) ? 'bad' : (st('ros') === 'warn' ? 'warn' : 'good')
