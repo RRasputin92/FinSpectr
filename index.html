@@ -523,6 +523,8 @@ table.data th:first-child { z-index: 4; }
 table.data tbody tr { transition: background .16s; }
 table.data tbody tr:hover td { background: color-mix(in srgb, var(--brand) 7%, transparent); }
 table.data tbody tr:hover td:first-child { background: color-mix(in srgb, var(--brand) 12%, var(--ink-860)); }
+/* В светлой теме «чернильный» фон ячейки давал тёмную плашку с тёмным текстом. */
+[data-theme="light"] table.data tbody tr:hover td:first-child { background: color-mix(in srgb, var(--brand) 12%, rgba(255, 253, 248, .97)); }
 table.data .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 table.data .grp-row td { background: linear-gradient(90deg, color-mix(in srgb, var(--gc) 18%, transparent), transparent) !important; font-weight: 700; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--text); position: static; }
 table.data .tot-row td { font-weight: 700; background: color-mix(in srgb, var(--blue) 8%, transparent); }
@@ -1415,32 +1417,44 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   const ECON_INDICATORS = [
     /* ------------------------------------------------- добавленная стоимость */
     { id: 'va', grp: 'va', name: 'Добавленная стоимость', short: 'ДС', unit: 'thous', dir: 'high', formula: 'va',
+      need: { c: ['2110', '2120'], e: ['amort'] },
       note: 'Выручка минус материальные затраты. Материальные затраты оценены как себестоимость без амортизации: оплата труда и прочие элементы в формах №1–№2 не выделены.' },
     { id: 'vaShare', grp: 'va', name: 'Доля добавленной стоимости в выручке', short: 'ДС / выручка', unit: '%', dir: 'high', formula: 'vaShare',
+      need: { c: ['2110', '2120'], e: ['amort'] },
       note: 'Какая часть выручки остаётся после промежуточного потребления. Чем ниже доля, тем выше материалоёмкость производства.' },
     { id: 'vaProfit', grp: 'va', name: 'Прибыль от продаж в добавленной стоимости', short: 'прибыль / ДС', unit: '%', dir: 'high', formula: 'vaProfit',
+      need: { c: ['2110', '2120', '2200'], e: ['amort'] },
       note: 'Доля созданной стоимости, которая осталась прибылью от продаж после оплаты труда и прочих затрат, не выделенных в отчётности.' },
     { id: 'vaPerCosts', grp: 'va', name: 'Добавленная стоимость на 1 ₽ затрат', short: 'ДС / затраты', unit: 'x', dir: 'high', formula: 'vaPerCosts',
+      need: { c: ['2110', '2120', '2210', '2220'], e: ['amort'] },
       note: 'Затраты — себестоимость продаж, коммерческие и управленческие расходы вместе.' },
 
     /* ------------------------------------------------- эффективность ресурсов */
     { id: 'material', grp: 'res', name: 'Материальные затраты (оценка)', short: 'материалы', unit: 'thous', dir: 'low', formula: 'material',
+      need: { c: ['2120'], e: ['amort'] },
       note: 'Себестоимость продаж без амортизации: амортизация не является промежуточным потреблением и в добавленную стоимость входит.' },
     { id: 'materialReturn', grp: 'res', name: 'Материалоотдача', short: 'выручка / материалы', unit: 'x', dir: 'high', formula: 'materialReturn',
+      need: { c: ['2110', '2120'], e: ['amort'] },
       note: 'Сколько выручки приносит 1 ₽ материальных затрат.' },
     { id: 'materialShare', grp: 'res', name: 'Материалоёмкость', short: 'материалы / выручка', unit: '%', dir: 'low', formula: 'materialShare',
+      need: { c: ['2110', '2120'], e: ['amort'] },
       note: 'Обратный показатель материалоотдачи: доля материалов в выручке.' },
     { id: 'amortReturn', grp: 'res', name: 'Амортизациоотдача', short: 'выручка / амортизация', unit: 'x', dir: 'high', formula: 'amortReturn',
+      need: { c: ['2110'], e: ['amort'] },
       note: 'Требует заполненной амортизации за год: без неё показатель не рассчитывается.' },
     { id: 'vaPerAsset', grp: 'res', name: 'Добавленная стоимость на 1 ₽ активов', short: 'ДС / активы', unit: 'x', dir: 'high', formula: 'vaPerAsset',
+      need: { c: ['2110', '2120', '1600'], p: ['1600'], e: ['amort'] },
       note: 'Активы берутся средней за год величиной — так же, как в коэффициентах рентабельности.' },
 
     /* -------------------------------------------------------- производительность */
     { id: 'vaPerHead', grp: 'prod', name: 'Добавленная стоимость на работника', short: 'ДС / чел.', unit: 'rub', dir: 'high', formula: 'vaPerHead',
+      need: { c: ['2110', '2120'], e: ['amort', 'headcount'] },
       note: 'Требует среднесписочной численности за год; без неё показатель не рассчитывается.' },
     { id: 'profitPerHead', grp: 'prod', name: 'Прибыль на работника', short: 'прибыль / чел.', unit: 'rub', dir: 'high', formula: 'profitPerHead',
+      need: { c: ['2400'], e: ['headcount'] },
       note: 'Чистая прибыль на одного работника: связывает результат периода с численностью.' },
     { id: 'vaGrowth', grp: 'prod', name: 'Темп роста добавленной стоимости', short: 'Δ ДС', unit: '%', dir: 'high', formula: 'vaGrowth',
+      need: { c: ['2110', '2120'], p: ['2110', '2120'], e: ['amort'] },
       note: 'Цепной темп к предыдущему году; для первого периода не рассчитывается.' }
   ];
 
@@ -1621,6 +1635,9 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   const VOLUME_STEPS = [90, 95, 100, 105, 110];
   /* Плечо tornado по умолчанию: ±10 % к факту. */
   const SHIFT = 10;
+  /* Строки, без которых сетка, tornado и безубыточность считаются по нулям:
+     2400 раскрывается до всех вводимых строк ОФР, амортизация нужна EBITDA. */
+  const NEED = { c: ['2400'], e: ['amort'] };
 
   const num = function (v, dflt) { return (typeof v === 'number' && isFinite(v)) ? v : dflt; };
   const clamp = function (v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; };
@@ -1713,6 +1730,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     PRICE_STEPS: PRICE_STEPS,
     VOLUME_STEPS: VOLUME_STEPS,
     SHIFT: SHIFT,
+    NEED: NEED,
     priceVolumeGrid: priceVolumeGrid,
     tornado: tornado,
     breakeven: breakeven
@@ -1814,7 +1832,9 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
    года (ctx.c), параметры (ctx.params), общие факторы X (ctx.x) и коллектор
    ctx.push: модель кладёт в него свой результат. null означает «модель не
    применима к этим данным» (например, нет собственного капитала для X₄).
-   Добавление модели — одна запись здесь, без правки analyze().
+   need — строки и доп. показатели, из которых модель берёт числа: если хоть
+   одна не заполнена, модель получает partial и не голосует за рейтинг.
+   Добавление модели — две строки здесь (need и compute), без правки analyze().
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -1833,6 +1853,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     {
       id: 'altman5',
       name: 'Модель Альтмана Z′ · непубличные компании',
+      need: { c: ['1600', '1200', '1500', '1370', '2300', '2330', '1300', '1400', '2110'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -1849,6 +1870,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     {
       id: 'altmanZ2',
       name: 'Модель Альтмана Z″ · непроизводственные компании',
+      need: { c: ['1600', '1200', '1500', '1370', '2300', '2330', '1300', '1400'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -1864,6 +1886,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     {
       id: 'taffler',
       name: 'Модель Таффлера',
+      need: { c: ['2200', '1500', '1200', '1400', '1600', '2110'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -1880,6 +1903,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     {
       id: 'lis',
       name: 'Модель Лиса',
+      need: { c: ['1200', '1500', '2200', '1370', '1600', '1300', '1400'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -1895,6 +1919,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     {
       id: 'springate',
       name: 'Модель Спрингейта',
+      need: { c: ['1200', '1500', '1600', '2300', '2330', '2110'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -1910,6 +1935,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     {
       id: 'ohlson',
       name: 'Модель Ольсона · O-score',
+      need: { c: ['1600', '1400', '1500', '1200', '2400'], p: ['2400'], e: ['amort'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -1936,6 +1962,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     {
       id: 'beaver',
       name: 'Система показателей Бивера',
+      need: { c: ['2400', '1400', '1500', '1600', '1200'], e: ['amort'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -1965,6 +1992,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     {
       id: 'saifulin',
       name: 'Модель Сайфуллина — Кадыкова',
+      need: { c: ['1300', '1100', '1200', '1500', '2110', '1600', '2200', '2400'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -1982,6 +2010,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     {
       id: 'irkutsk',
       name: 'Иркутская модель (ИГЭА)',
+      need: { c: ['1200', '1500', '1600', '2400', '1300', '2110', '2120', '2210', '2220'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -1998,6 +2027,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     {
       id: 'fedorova',
       name: 'Двухфакторная модель Федоровой',
+      need: { c: ['1200', '1500', '1400', '1600'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -2314,10 +2344,14 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     assetGrowth: { c: ['1600'], p: ['1600'] }
   };
 
-  /* Факторное разложение ROE — не строка таблицы коэффициентов, но такой же
-     расчёт по строкам: чистая прибыль и выручка отчётного года, средние по
-     активам и капиталу; итоги раскрываются до вводимых строк. */
-  const DUPONT = { c: ['2400', '2110', '1600', '1300'], p: ['1600', '1300'] };
+  /* Расчёты, которые не являются строками таблицы коэффициентов, но читают те
+     же строки форм (итоги раскрываются до вводимых строк):
+     dupont — факторное разложение ROE;
+     donor — балльная классификация Донцовой — Никифоровой. */
+  const CALCS = {
+    dupont: { c: ['2400', '2110', '1600', '1300'], p: ['1600', '1300'] },
+    donor: { c: ['1200', '1500', '1250', '1240', '1300', '1600', '1100', '1210'] }
+  };
 
   const EXTRA_LABEL = {};
   DATA.EXTRAS.forEach(x => { EXTRA_LABEL[x.key] = x.label; });
@@ -2406,16 +2440,6 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     return uniq(out).sort(byCode);
   }
 
-  /** Строки и дополнительные показатели, без которых коэффициент неполный. */
-  function ratioMissing(id, pres, prevPres) {
-    return missingOfNeed(NEEDS[id], pres, prevPres);
-  }
-
-  /** То же для факторного разложения ROE. */
-  function dupontMissing(pres, prevPres) {
-    return missingOfNeed(DUPONT, pres, prevPres);
-  }
-
   function labelOf(code) {
     if (code[0] === '@') return EXTRA_LABEL[code.slice(1)] || code.slice(1);
     const line = BY_CODE[code];
@@ -2442,9 +2466,9 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   }
 
   const api = {
-    INPUTS: INPUTS, TOTAL: INPUTS.length, NEEDS: NEEDS,
+    INPUTS: INPUTS, TOTAL: INPUTS.length, NEEDS: NEEDS, CALCS: CALCS,
     presence: presence, leaves: leaves,
-    ratioMissing: ratioMissing, dupontMissing: dupontMissing, missingCritical: missingCritical,
+    missingFor: missingOfNeed, missingCritical: missingCritical,
     summary: summary, labelOf: labelOf
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -2554,6 +2578,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     return {
       year: y.year, idx: idx, b: b, p: p, prev: prevRaw, x: x, params: params,
       presence: presence,
+      // Исходные значения года: проверки отчётности сверяют их, а не результаты пересчёта.
+      raw: y.basis || y.data || {},
       A: A, L: L, E: E, CA: CA, CL: CL, NCA: NCA, cash: cash, stInv: stInv, ar: ar, inv: inv, ap: ap,
       debt: debt, sales: sales, gp: gp, op: op, ebt: ebt, np: np, interest: interest, cogs: cogs,
       costs: costs, amort: amort, ebit: ebit, ebitda: ebitda, wc: wc, ownWc: ownWc, sos: sos,
@@ -2641,7 +2667,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   // общие факторы X и сбор результатов; состав моделей задаётся реестром.
   const MODELS = createBankruptcyModels({ div: div, num: num, pct: pct });
 
-  function models(c, params) {
+  function models(c, params, prevPresence) {
     const TA = c.A || 1;
     const x = {
       TA: TA,
@@ -2652,7 +2678,16 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     MODELS.forEach(function (entry) {
       let result = null;
       entry.compute({ c: c, params: params, x: x, push: function (m) { result = m; } });
-      if (result) { result.id = entry.id; result.name = entry.name; out.push(result); }
+      if (result) {
+        // Модель, опирающаяся на пропущенные строки, остаётся справочной и не
+        // голосует за рейтинг: пустая ячейка — не ноль.
+        const missing = COMP.missingFor(entry.need, c.presence, prevPresence || null);
+        result.partial = missing.length > 0;
+        result.missing = missing;
+        result.id = entry.id;
+        result.name = entry.name;
+        out.push(result);
+      }
     });
     return out;
   }
@@ -2668,7 +2703,12 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     pts += sosInv === null ? 0 : (sosInv >= 0.5 ? 20 : sosInv >= 0.1 ? 12 : sosInv > 0 ? 5 : 0);
     const cls = pts >= 85 ? 1 : pts >= 65 ? 2 : pts >= 45 ? 3 : pts >= 25 ? 4 : 5;
     const names = ['', '1 класс · высшая надёжность', '2 класс · надёжное', '3 класс · удовлетворительное', '4 класс · проблемное', '5 класс · кризисное'];
-    return { points: pts, cls: cls, name: names[cls], zone: cls <= 2 ? 2 : cls === 3 ? 1 : 0 };
+    // Баллы по неполным строкам — справочные: класс не подтверждает надёжность.
+    const missing = COMP.missingFor(COMP.CALCS.donor, c.presence, null);
+    return {
+      points: pts, cls: cls, name: names[cls], zone: cls <= 2 ? 2 : cls === 3 ? 1 : 0,
+      partial: missing.length > 0, missing: missing
+    };
   }
 
   /* ------------------------------------------------------- интегральный рейтинг */
@@ -2734,12 +2774,54 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     const taxBurden = div(c.np, c.ebt), intBurden = div(c.ebt, c.ebit), opMargin = div(c.ebit, c.sales);
     // Разложение — такой же расчёт по строкам, как коэффициент: пропуск
     // делает ROE справочным, а не проверенным.
-    const missing = COMP.dupontMissing(c.presence, prevPresence || null);
+    const missing = COMP.missingFor(COMP.CALCS.dupont, c.presence, prevPresence || null);
     return {
       margin: margin * 100, turn: turn, lev: lev, roe: roe,
       partial: missing.length > 0, missing: missing,
       five: (taxBurden !== null && intBurden !== null && opMargin !== null) ? { tax: taxBurden, interest: intBurden, margin: opMargin * 100, turn: turn, lev: lev } : null
     };
+  }
+
+  /* ------------------------------------------------- проверки исходных значений */
+  // Отрицательные значения допустимы только там, где они имеют смысл:
+  // непокрытый убыток и результат переоценки. Остальные строки вводятся
+  // положительными — расходы учитываются знаком в формуле, а не в ячейке.
+  const NEG_OK = ['1370', '2510', '2520'];
+  // Итоги, которые сверяются с суммами строк, если источник их передал
+  // (например, выгрузка с уже посчитанными итогами). Пересчёт из строк
+  // остаётся основным: пустая ячейка не превращается в итог.
+  const TOTAL_CODES = ['1100', '1200', '1600', '1300', '1400', '1500', '1700', '2100', '2200', '2300', '2400', '2500'];
+
+  function givenTotals(raw) {
+    const out = [];
+    if (!raw) return out;
+    TOTAL_CODES.forEach(function (code) {
+      const v = raw[code];
+      if (v === undefined || v === null || v === '') return;
+      out.push({ code: code, value: num(v) });
+    });
+    return out;
+  }
+  /** Расхождения «итог из источника ≠ сумма строк», допуск 0,5 тыс. ₽. */
+  function totalsMismatch(c) {
+    return givenTotals(c.raw).map(function (t) {
+      return { code: t.code, given: t.value, sum: c.b[t.code], diff: t.value - c.b[t.code] };
+    }).filter(t => Math.abs(t.diff) >= 0.5);
+  }
+  /** Строки, введённые отрицательными там, где это невозможно. */
+  function negativeLines(c) {
+    const raw = c.raw || {};
+    return ALL_LINES.filter(l => l.input && NEG_OK.indexOf(l.code) < 0).map(function (l) {
+      return { code: l.code, label: l.label, value: num(raw[l.code]) };
+    }).filter(x => x.value < 0);
+  }
+  /** Налог на прибыль против 2300 × ставка. Допуск — округление в отчётности
+      и различия ПБУ 18/02, поэтому не больше 6 п. п. от прибыли до налога. */
+  function taxCheck(c) {
+    const tax = c.p['2410'];
+    const expect = Math.max(0, c.ebt) * c.taxRate;
+    const tol = Math.max(0.5, Math.abs(c.ebt) * 0.06);
+    return { rate: c.taxRate, tax: tax, ebt: c.ebt, expect: expect, diff: tax - expect, ok: Math.abs(tax - expect) <= tol };
   }
 
   /* ------------------------------------------------------------- главный API */
@@ -2751,7 +2833,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       const values = ctxs.map(c => { let v; try { v = r.f(c, ctxs); } catch (e) { v = null; } return (v === null || !isFinite(v)) ? null : v; });
       // Пропуски считаются и по каждому году: в таблице видно, где значение
       // опирается на незаполненные строки, а не только в отчётном году.
-      const missingYears = ctxs.map((c, i) => COMP.ratioMissing(r.id, c.presence, i > 0 ? ctxs[i - 1].presence : null));
+      const missingYears = ctxs.map((c, i) => COMP.missingFor(COMP.NEEDS[r.id], c.presence, i > 0 ? ctxs[i - 1].presence : null));
       const miss = missingYears[missingYears.length - 1];
       const partial = miss.length > 0;
       const v = values[values.length - 1];
@@ -2772,19 +2854,27 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   }
 
   /** Риск-профиль: модели банкротства, класс ДН, интегральный балл. */
-  function riskProfile(rows, last, prm) {
-    const ms = models(last, prm);
+  function riskProfile(rows, last, prm, prevPresence) {
+    const ms = models(last, prm, prevPresence);
     const dn = donorClass(last);
     const sc = scoreGroups(rows, prm);
-    // модели риска корректируют интегральный балл (до ±12 пунктов)
-    const riskVotes = ms.filter(m => m.kind !== 'beaver').concat([dn]);
-    const riskAvg = riskVotes.length ? riskVotes.reduce((s, m) => s + m.zone, 0) / riskVotes.length : 1;
-    let adjusted = clamp(Math.round(sc.total * 0.8 + (riskAvg / 2) * 100 * 0.2), 0, 100);
+    // Голосуют только модели и класс ДН, целиком обеспеченные заполненными
+    // строками: иначе пропуск превратился бы в уверенную зону.
+    const riskVotes = ms.filter(m => m.kind !== 'beaver' && !m.partial);
+    if (!dn.partial) riskVotes.push(dn);
+    const riskAvg = riskVotes.length ? riskVotes.reduce((s, m) => s + m.zone, 0) / riskVotes.length : null;
+    // Без полных голосов риск-компонента не участвует: балл равен оценке групп.
+    let adjusted = riskAvg === null
+      ? sc.total
+      : clamp(Math.round(sc.total * 0.8 + (riskAvg / 2) * 100 * 0.2), 0, 100);
     if (last.E <= 0) adjusted = Math.min(adjusted, 22);          // отрицательные чистые активы
     else if (last.np < 0) adjusted = Math.min(adjusted, 48);     // убыток отчётного года
     if (last.A <= 0) adjusted = 0;
     const rating = ratingOf(adjusted);
-    return { models: ms, donor: dn, score: sc, ratingScore: adjusted, rating: rating };
+    return {
+      models: ms, donor: dn, score: sc, ratingScore: adjusted, rating: rating,
+      votes: riskVotes.length, votesTotal: ms.filter(m => m.kind !== 'beaver').length + 1
+    };
   }
 
   /** Проверки отчётности и «золотое правило экономики». */
@@ -2792,9 +2882,35 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     const checks = [];
     const diff = last.A - last.b['1700'];
     checks.push({ id: 'balance', ok: Math.abs(diff) < 0.5, label: 'Актив = Пассив', detail: Math.abs(diff) < 0.5 ? 'Баланс сходится' : 'Расхождение ' + fmtNum(diff) + ' тыс. ₽', severity: Math.abs(diff) < 0.5 ? 'ok' : 'bad' });
+    const sums = totalsMismatch(last);
+    const given = givenTotals(last.raw);
+    checks.push({
+      id: 'sums', ok: sums.length === 0, label: 'Итоги = суммы строк',
+      detail: sums.length
+        ? sums.slice(0, 3).map(x => 'стр. ' + x.code + ': в источнике ' + fmtNum(x.given) + ', по строкам ' + fmtNum(x.sum)).join('; ')
+        : (given.length
+          ? 'Заявленные итоги (' + given.length + ') совпадают с суммами строк'
+          : 'Итоги пересчитаны из строк — расхождений нет'),
+      severity: sums.length ? 'bad' : 'ok'
+    });
     checks.push({ id: 'equity', ok: last.E > 0, label: 'Собственный капитал > 0', detail: last.E > 0 ? 'Чистые активы положительны' : 'Чистые активы отрицательны — признаки несостоятельности', severity: last.E > 0 ? 'ok' : 'bad' });
     checks.push({ id: 'naEq', ok: last.E >= last.b['1310'], label: 'Чистые активы ≥ уставного капитала', detail: last.E >= last.b['1310'] ? 'Требование ст. 30 ФЗ об ООО выполнено' : 'Нарушение: требуется уменьшение УК или ликвидация', severity: last.E >= last.b['1310'] ? 'ok' : 'warn' });
     checks.push({ id: 'profit', ok: last.np > 0, label: 'Прибыльность периода', detail: last.np > 0 ? 'Чистая прибыль ' + fmtNum(last.np) : 'Убыток ' + fmtNum(last.np), severity: last.np > 0 ? 'ok' : 'bad' });
+    const tx = taxCheck(last);
+    checks.push({
+      id: 'tax', ok: tx.ok, label: 'Налог на прибыль = 2300 × ставка',
+      detail: '2410 = ' + fmtNum(tx.tax) + ', ставка ' + fmtNum(tx.rate * 100, 1) + ' % от 2300 (' + fmtNum(tx.ebt) + ') = ' + fmtNum(tx.expect) +
+        (tx.ok ? '' : ' — расхождение ' + fmtNum(tx.diff) + ' тыс. ₽'),
+      severity: tx.ok ? 'ok' : 'warn'
+    });
+    const negs = negativeLines(last);
+    checks.push({
+      id: 'negatives', ok: negs.length === 0, label: 'Нет отрицательных значений, которых быть не может',
+      detail: negs.length
+        ? negs.slice(0, 4).map(x => x.code + ' = ' + fmtNum(x.value)).join('; ') + ' — активы и расходы вводятся положительными'
+        : 'Отрицательных строк нет',
+      severity: negs.length ? 'bad' : 'ok'
+    });
     const gr = goldenRule(last);
     if (gr) checks.push({ id: 'golden', ok: gr.ok, label: '«Золотое правило экономики»', detail: gr.ok ? 'T прибыли > T выручки > T активов > 100 %' : (gr.partial ? 'Выполнено частично (прибыль отстаёт)' : 'Нарушено: экстенсивный рост'), severity: gr.ok ? 'ok' : (gr.partial ? 'warn' : 'bad') });
     if (completeness) {
@@ -2821,10 +2937,12 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     const rows = ratioRows(ctxs, prm, industryId);
     const byId = {}; rows.forEach(r => byId[r.id] = r);
     const completeness = COMP.summary(ctxs.map(c => c.presence), rows);
+    // Полнота предыдущего года нужна средним, разложению ROE и моделям с динамикой.
+    const prevPresence = ctxs.length > 1 ? ctxs[ctxs.length - 2].presence : null;
     // Разложение ROE считается один раз: тот же объект уходит и в выводы.
-    const dup = dupont(last, ctxs.length > 1 ? ctxs[ctxs.length - 2].presence : null);
+    const dup = dupont(last, prevPresence);
 
-    const risk = riskProfile(rows, last, prm);
+    const risk = riskProfile(rows, last, prm, prevPresence);
     const ms = risk.models, dn = risk.donor, sc = risk.score;
     const adjusted = risk.ratingScore, rating = risk.rating;
     const integrity = integrityChecks(last, completeness);
@@ -2833,6 +2951,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       company: company, params: prm, ctxs: ctxs, last: last, rows: rows, byId: byId,
       completeness: completeness,
       models: ms, donor: dn, score: sc, rating: rating, ratingScore: adjusted,
+      riskVotes: risk.votes, riskVotesTotal: risk.votesTotal,
       vertical: vertical(ctxs),
       horizontal: horizontal(ctxs, ['1600', '1100', '1200', '1300', '1400', '1500', '2110', '2100', '2200', '2300', '2400']),
       golden: gr, dupont: dup, checks: checks,
@@ -2867,9 +2986,13 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     out.push({
       grp: 'summary', title: 'Интегральная оценка',
       text: 'Финансовое состояние «' + company.name + '» по итогам ' + last.year + ' года оценено в ' + score + ' баллов из 100 — ' + rating.label.toLowerCase() + ' (условный рейтинг ' + rating.code + '). ' +
-        'Класс платёжеспособности по Донцовой — Никифоровой: ' + dn.name + ' (' + dn.points + ' баллов из 100). ' +
-        'Из ' + ms.length + ' моделей прогнозирования банкротства ' + ms.filter(m => m.zone === 0).length + ' указывают на высокий риск, ' +
-        ms.filter(m => m.zone === 2).length + ' — на низкий.',
+        (dn.partial
+          ? 'Класс платёжеспособности по Донцовой — Никифоровой не определён: не заполнено ' + dn.missing.map(COMP.labelOf).join(', ') + '. '
+          : 'Класс платёжеспособности по Донцовой — Никифоровой: ' + dn.name + ' (' + dn.points + ' баллов из 100). ') +
+        'Из ' + ms.length + ' моделей прогнозирования банкротства ' +
+        ms.filter(m => m.zone === 0 && !m.partial).length + ' указывают на высокий риск, ' +
+        ms.filter(m => m.zone === 2 && !m.partial).length + ' — на низкий.' +
+        (ms.filter(m => m.partial).length ? ' ' + ms.filter(m => m.partial).length + ' моделей без оценки: не заполнены строки.' : ''),
       tone: rating.zone === 2 ? 'good' : rating.zone === 1 ? 'warn' : 'bad'
     });
 
@@ -2962,6 +3085,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   /** Экономические показатели по годам: значения, изменение за год.
       Чистая функция контекстов — коэффициенты и модели не затрагивает. */
   function economicRows(ctxs) {
+    const lastPres = ctxs[ctxs.length - 1].presence;
+    const prevPres = ctxs.length > 1 ? ctxs[ctxs.length - 2].presence : null;
     return ECON_ROWS.map(function (r) {
       const values = ctxs.map(function (c) {
         let v; try { v = r.f(c, ctxs); } catch (e) { v = null; }
@@ -2969,9 +3094,12 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       });
       const value = values[values.length - 1];
       const prev = values.length > 1 ? values[values.length - 2] : null;
+      // Показатель, считанный по пропущенным строкам, — справочный.
+      const missing = COMP.missingFor(r.need, lastPres, prevPres);
       return {
         id: r.id, grp: r.grp, name: r.name, short: r.short, unit: r.unit, dir: r.dir, note: r.note,
-        values: values, value: value, delta: (value !== null && prev !== null) ? value - prev : null
+        values: values, value: value, delta: (value !== null && prev !== null) ? value - prev : null,
+        partial: missing.length > 0, missing: missing
       };
     });
   }
@@ -2989,7 +3117,9 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       const value = src ? src.value : null;
       const prev = values.length > 1 ? values[values.length - 2] : null;
       const norm = d.target.slice();
-      const status = statusOf(value, norm, d.dir);
+      // KPI, опирающийся на пропущенные строки, не получает светофор.
+      const partial = !!(src && src.partial);
+      const status = partial ? 'na' : statusOf(value, norm, d.dir);
       let deviation = null;
       if (value !== null && isFinite(value)) {
         if (d.dir === 'range') {
@@ -3007,7 +3137,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
         cfo: d.cfo, period: d.period, target: norm, note: d.note,
         values: values, value: value, prev: prev,
         delta: (value !== null && prev !== null) ? value - prev : null,
-        deviation: deviation, status: status
+        deviation: partial ? null : deviation, status: status,
+        partial: partial, missing: (src && src.missing) ? src.missing : []
       };
     });
     const counts = { good: 0, warn: 0, bad: 0, na: 0 };
@@ -3124,6 +3255,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     MGMT_KPIS: MGMT.MGMT_KPIS, MGMT_LEVERS: MGMT.MGMT_LEVERS, FORECAST_METHODS: MGMT.FORECAST_METHODS,
     managementKpis: managementKpis, applyDupontLevers: MGMT.applyDupontLevers, forecastSeries: MGMT.forecastSeries,
     analyze: analyze, balancePlug: balancePlug, models: models, donorClass: donorClass, dupont: dupont, goldenRule: goldenRule,
+    totalsMismatch: totalsMismatch, givenTotals: givenTotals, negativeLines: negativeLines, taxCheck: taxCheck,
+    NEG_OK: NEG_OK, TOTAL_CODES: TOTAL_CODES,
     statusOf: statusOf, health: health, normFor: normFor, ratingOf: ratingOf, seedCompanies: seedCompanies,
     sanitizeYears: sanitizeYears, sanitizeCompany: sanitizeCompany, sanitizeCompanies: sanitizeCompanies,
     sanitizeCompaniesReport: sanitizeCompaniesReport,
@@ -4553,6 +4686,14 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   const moneyU = () => L.unitName('thous', units());
   // Подписи пропущенных строк в пометках о полноте: «1250 · Денежные средства».
   const missText = list => list.map(x => E.COMPLETENESS.labelOf(x)).join('; ');
+  // Неполные данные не выдаются за проверенные: зона, класс и число — справочные.
+  const MISS = 'неполные данные';
+  const missTitle = list => 'Не заполнено: ' + missText(list);
+  // Модели без полных данных не выдают зону и не голосуют — считаем их отдельно.
+  const riskStats = function (a) {
+    const full = a.models.filter(m => !m.partial);
+    return { full: full, bad: full.filter(m => m.zone === 0).length, skipped: a.models.length - full.length };
+  };
   // Одно форматирование числовых колонок для таблиц и вопросов ассистенту:
   // деньги — целыми, коэффициенты — с выбранной точностью.
   const unitFmt = (v, unit) => v == null || !isFinite(v) ? '—' : fmt(L.toUnits(v, unit, units()), unit === 'thous' || unit === 'rub' ? 0 : dec());
@@ -4696,7 +4837,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   const A = () => { const c = active(); return c ? analysisFor(c, Math.min(S.yearIdx, c.years.length - 1)) : null; };
   // Чувствительность строится тем же движком: solve() подменяет рычаги в
   // копии текущего сценария, остальные параметры остаются как есть.
-  function sensitivityFor(co, idx) {
+  function sensitivityFor(co, idx, ctxs) {
     if (!co || !FSN) return null;
     const key = 'sens|' + co.id + '|' + REV + '|' + idx + '|' + paramsSig();
     if (sensMemo.has(key)) return sensMemo.get(key);
@@ -4719,7 +4860,12 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       costs: (f['2120'] || 0) + (f['2210'] || 0) + (f['2220'] || 0),
       varShare: sc.varShare, price: sc.price, volume: sc.volume
     });
-    const out = { grid: grid, tornado: tor, breakeven: be };
+    // Полнота — из готовых контекстов года: сценарий строк не заполняет.
+    const ctx = ctxs && ctxs[idx];
+    const missing = ctx
+      ? E.COMPLETENESS.missingFor(FSN.NEED, ctx.presence, idx > 0 ? ctxs[idx - 1].presence : null)
+      : [];
+    const out = { grid: grid, tornado: tor, breakeven: be, partial: missing.length > 0, missing: missing };
     sensMemo.set(key, out);
     return out;
   }
@@ -4968,11 +5114,12 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     }).join('');
 
     const modelChips = a.models.map(function (m) {
-      const col = m.zone === 2 ? 'green' : m.zone === 1 ? 'amber' : 'red';
-      return '<button class="mchip" style="--mc:var(--' + col + ')" data-act="view" data-view="risk">' +
+      const col = m.partial ? 'dim' : m.zone === 2 ? 'green' : m.zone === 1 ? 'amber' : 'red';
+      return '<button class="mchip" style="--mc:var(--' + col + ')" data-act="view" data-view="risk"' +
+        (m.partial ? ' title="' + h(missTitle(m.missing)) + '"' : '') + '>' +
         '<div class="mn">' + h(m.name.replace('Модель ', '').replace(' · 5 факторов', ' Z5').replace('Система показателей ', '')) + '</div>' +
-        '<div class="mv">' + fmt(m.value, m.unit === '%' ? 1 : 2) + '<span style="font-size:11px"> ' + (m.unit === 'шт' ? 'пробл.' : m.unit) + '</span></div>' +
-        '<div class="mz">' + h(m.label) + '</div></button>';
+        '<div class="mv">' + (m.partial ? '—' : fmt(m.value, m.unit === '%' ? 1 : 2)) + '<span style="font-size:11px"> ' + (m.unit === 'шт' ? 'пробл.' : m.unit) + '</span></div>' +
+        '<div class="mz">' + h(m.partial ? MISS : m.label) + '</div></button>';
     }).join('');
 
     const structRows = S.ui.structMode === 'pass'
@@ -4990,6 +5137,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     const dashRatio = E.RATIO_BY_ID[S.ui.dashRatio] || E.RATIO_BY_ID.ctl;
     const dr = a.byId[dashRatio.id];
     const bm = (E.IND_BY_ID[c.industry] || {}).bm || {};
+    // В вердикте — только модели, обеспеченные заполненными строками.
+    const rs = riskStats(a);
 
     return '' +
       '<section class="hero">' +
@@ -5010,9 +5159,9 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       '<div class="gauge-wrap"><div class="gauge">' + L.gauge({ value: a.ratingScore, color: P()[a.rating.color] }) +
       '<div class="gauge-center"><div class="gauge-score" style="color:var(--' + a.rating.color + ')">' + a.ratingScore + '</div><div class="gauge-label">' + h(a.rating.code) + ' · ' + h(a.rating.label) + '</div></div></div>' +
       '<div class="gauge-side">' +
-      '<div class="verdict"><div class="k">Класс платёжеспособности</div><div class="v">' + h(a.donor.name) + '</div></div>' +
-      '<div class="verdict"><div class="k">Модели банкротства</div><div class="v" style="color:var(--' + (a.models.filter(m => m.zone === 0).length > 3 ? 'red' : 'green') + ')">' +
-      a.models.filter(m => m.zone === 0).length + ' из ' + a.models.length + ' за риск</div></div>' +
+      '<div class="verdict"><div class="k">Класс платёжеспособности</div><div class="v">' + h(a.donor.partial ? 'нет данных — не заполнены строки' : a.donor.name) + '</div></div>' +
+      '<div class="verdict"><div class="k">Модели банкротства</div><div class="v" style="color:var(--' + (rs.bad > 3 ? 'red' : 'green') + ')">' +
+      (rs.full.length ? rs.bad + ' из ' + rs.full.length + ' за риск' : 'нет данных') + (rs.skipped ? ' · ' + rs.skipped + ' без данных' : '') + '</div></div>' +
       '<div class="verdict"><div class="k">Отклонений от норм</div><div class="v">' + a.rows.filter(r => r.status === 'bad').length + ' критических · ' + a.rows.filter(r => r.status === 'warn').length + ' пограничных</div></div>' +
       '</div></div></div></section>' +
 
@@ -5265,6 +5414,14 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
         }).join('') + '</tr>';
       }).join('') + '</tbody></table></div>';
 
+    // Те же проверки, что в карточке «Проверки»: они смотрят на исходные
+    // значения года, а не на пересчитанные из них итоги.
+    const yearChecks = '<div style="margin-top:18px"><div class="sens-cap">Проверки отчётного года · ' + years[years.length - 1] + '</div><div class="checks">' +
+      a.checks.map(ch => '<div class="check ' + ch.severity + '"><span class="ci">' +
+        (ch.severity === 'ok' ? '✓' : ch.severity === 'bad' ? '!' : ch.severity === 'warn' ? '▲' : 'i') + '</span><div><b>' +
+        h(ch.label) + '</b><span>' + h(ch.detail) + '</span></div></div>').join('') +
+      '</div></div>';
+
     /* --- абсолютные показатели --- */
     const horiz = a.horizontal;
     const horizTable = '<div class="tbl-wrap" style="max-height:none"><table class="data"><thead><tr><th style="min-width:260px">Показатель</th>' + years.map(y => '<th>' + y + '</th>').join('') + '<th>CAGR</th>' + years.slice(1).map(y => '<th>Δ ' + y + '</th>').join('') + '</tr></thead><tbody>' +
@@ -5277,7 +5434,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
         'T прибыли ' + fmt(a.golden.tp, 1) + ' % ' + (a.golden.tp > a.golden.ts ? '>' : '≤') + ' T выручки ' + fmt(a.golden.ts, 1) + ' % ' + (a.golden.ts > a.golden.ta ? '>' : '≤') + ' T активов ' + fmt(a.golden.ta, 1) + ' % ' + (a.golden.ta > 100 ? '>' : '≤') + ' 100 %. ' +
         (a.golden.ok ? 'Соотношение выполняется — интенсивный тип развития, эффективность использования ресурсов растёт.' : 'Соотношение нарушено — рост носит экстенсивный характер, требуется работа над эффективностью.') + '</p></div></div>' : '');
 
-    const bodies = { p1: balanceTable, p2: pnlTable, p3: capitalTable, p4: cashTable, p5: notesTable, p6: extrasTable, p7: checksTable, p8: horizTable };
+    const bodies = { p1: balanceTable, p2: pnlTable, p3: capitalTable, p4: cashTable, p5: notesTable, p6: extrasTable, p7: checksTable + yearChecks, p8: horizTable };
     const current = STMT_SECTIONS.find(s => s.id === sec);
 
     const nav = '<nav class="stmt-nav" aria-label="Формы бухгалтерской отчётности">' +
@@ -5432,11 +5589,13 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     const pad = S.params.density === 'compact' ? '4px 9px' : S.params.density === 'wide' ? '11px 13px' : '7px 11px';
 
     const va = by.va, share = by.vaShare, perHead = by.vaPerHead, matReturn = by.materialReturn;
+    const econPartial = rows.filter(r => r.partial).length;
     const banner = '<div class="balance-banner ' + (va.value > 0 ? 'ok' : 'warn') + '">' + L.icon('pulse', 16, 'var(--' + (va.value > 0 ? 'green' : 'amber') + ')') +
       '<b>Добавленная стоимость за ' + last.year + '</b>' +
       '<span>ДС: <b>' + money(va.value) + ' ' + moneyU() + '</b>' + (share.value === null ? '' : ' · ' + fmt(share.value, 1) + ' % выручки') + '</span>' +
       '<span>На работника: <b>' + (perHead.value === null ? 'нужна численность' : money(perHead.value) + ' ' + L.unitName('rub', units())) + '</b></span>' +
       '<span>Материалоотдача: <b>' + (matReturn.value === null ? '—' : fmt(matReturn.value, 2) + ' ₽/₽') + '</b></span>' +
+      '<span>Без оценки: <b' + (econPartial ? ' style="color:var(--amber)"' : '') + '>' + econPartial + '</b> из ' + rows.length + '</span>' +
       '<span style="margin-left:auto;color:var(--dim);font-size:11.5px">' + h(c.name) + '</span></div>';
 
     const chart = '<div class="card" style="padding:14px;margin-bottom:16px">' +
@@ -5460,7 +5619,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
           const up = r.delta === null ? null : r.delta > 0;
           const col = r.delta === null ? 'dim' : (r.dir === 'low' ? !up : up) ? 'green' : 'red';
           return '<tr><td style="padding:' + pad + '"><div class="rname"><span class="dot" style="background:var(--' + (E.ECON_GROUPS.find(g => g.id === r.grp) || {}).color + ')"></span>' +
-            '<span>' + h(r.name) + '</span><span style="color:var(--dim);font-family:var(--mono);font-size:11px">' + h(r.short) + '</span></div></td>' +
+            '<span>' + h(r.name) + '</span><span style="color:var(--dim);font-family:var(--mono);font-size:11px">' + h(r.short) + '</span>' +
+            (r.partial ? '<span style="color:var(--amber);cursor:help" title="' + h(missTitle(r.missing)) + '">•</span>' : '') + '</div></td>' +
             '<td style="color:var(--muted);font-size:11px;white-space:nowrap">' + h(L.unitName(r.unit, units())) + '</td>' +
             r.values.map(function (v, i) {
               const lastCell = i === r.values.length - 1;
@@ -5538,7 +5698,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     lines.push('');
     lines.push('KPI: в цели ' + k.counts.good + ' из ' + k.rows.length + ', пограничных ' + k.counts.warn + ', вне цели ' + k.counts.bad + ' (KPI-скор ' + k.score + ' / 100).');
     k.rows.filter(r => r.status !== 'good').slice(0, 5).forEach(function (r) {
-      lines.push('• ' + r.name + ': ' + mgmtValue(r.value, r.unit) + (r.unit === 'x' ? ' ×' : ' %') + ' при ' + mgmtTargetText(r) + ' · ' + r.cfo + '.');
+      lines.push('• ' + r.name + ': ' + (r.partial ? 'нет данных' : mgmtValue(r.value, r.unit) + (r.unit === 'x' ? ' ×' : ' %')) + ' при ' + mgmtTargetText(r) + ' · ' + r.cfo + '.');
     });
     if (scActive()) {
       lines.push('');
@@ -5711,6 +5871,10 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       L.icon('pulse', 15, 'var(--violet)') + 'Чувствительность · цена, объём, рычаги</h3>' +
       '<div class="sub">сетка 5×5 к текущему сценарию, tornado ±' + FSN.SHIFT + ' %, точка безубыточности по полным затратам</div></div></div>' +
       '<div class="card-body">' +
+      (sens.partial
+        ? '<div class="hint-box" style="margin-bottom:10px;border-color:var(--amber)">Сетка, tornado и безубыточность считаны по неполным данным: ' +
+          h(missTitle(sens.missing)) + '. Числа справочные.</div>'
+        : '') +
       '<div class="sens-grids">' + sensTable('Чистая прибыль', sens.grid.np, sens.grid.prices, sens.grid.volumes) +
       sensTable('EBITDA', sens.grid.ebitda, sens.grid.prices, sens.grid.volumes) + '</div>' +
       '<div class="sens-tor"><div class="sens-cap">Tornado · отклонение ЧП при сдвиге рычага</div>' +
@@ -5733,7 +5897,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     const baseEcon = {}; E.economicRows(baseA.ctxs).forEach(r => baseEcon[r.id] = r);
     const curEcon = {}; E.economicRows(a.ctxs).forEach(r => curEcon[r.id] = r);
     const dup = a.dupont ? E.applyDupontLevers(a.dupont, S.ui.mgmtDupont) : null;
-    const sens = sensitivityFor(c, idx);
+    const sens = sensitivityFor(c, idx, a.ctxs);
     const factD = E.normalize(c.years[idx].data);
     const curD = E.normalize(effective(c, idx).years[idx].data);
     const bridge = SCEN.npBridge(factD, curD);
@@ -5744,7 +5908,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       const dev = r.deviation === null ? '—' : (r.deviation > 0 ? '+' : '') + fmt(r.deviation, 1) + ' % к цели';
       return '<div class="mg-kpi ' + r.status + '">' +
         '<div class="mg-kpi-h"><span class="mg-light"></span><b>' + h(r.short) + '</b><span class="mg-cfo">' + h(r.cfo) + '</span></div>' +
-        '<div class="mg-kpi-v">' + mgmtValue(r.value, r.unit) + '<span>' + (r.unit === 'x' ? '×' : '%') + '</span></div>' +
+        '<div class="mg-kpi-v"' + (r.partial ? ' title="' + h(missTitle(r.missing)) + '"' : '') + '>' + (r.partial ? '—' : mgmtValue(r.value, r.unit)) + '<span>' + (r.unit === 'x' ? '×' : '%') + '</span></div>' +
         '<div class="mg-kpi-t">' + h(mgmtTargetText(r)) + ' · <b style="color:var(--' + col + ')">' + dev + '</b></div>' +
         (S.params.sparks ? '<div class="mg-kpi-s">' + L.spark(r.values, P()[col] || P().dim, 96, 20) + '</div>' : '') +
         '</div>';
@@ -5754,6 +5918,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       L.icon(k.counts.bad ? 'warn' : 'check', 16, 'var(--' + (k.counts.bad ? 'red' : k.counts.warn ? 'amber' : 'green') + ')') +
       '<b>KPI в цели: ' + k.counts.good + ' из ' + k.rows.length + '</b>' +
       '<span>Пограничных: <b>' + k.counts.warn + '</b> · вне цели: <b>' + k.counts.bad + '</b></span>' +
+      (k.counts.na ? '<span>Без оценки: <b>' + k.counts.na + '</b> — неполные данные или норматив не задан</span>' : '') +
       (worst.length ? '<span>Требуют решения: <b>' + worst.map(r => h(r.short)).join(', ') + '</b></span>' : '<span>Критических отклонений от целей нет.</span>') +
       '<span style="margin-left:auto;color:var(--dim);font-size:11.5px">' + h(c.name) + ' · ' + a.last.year + ' · KPI-скор ' + k.score + ' / 100</span></div>';
 
@@ -5978,7 +6143,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
 
   /* ============================================================ РИСК-МОДЕЛИ */
   // Значение модели — то же форматирование в карточке и в вопросе ассистенту.
-  const modelFmt = m => fmt(m.value, m.unit === '%' ? 1 : 3);
+  // Модель на неполных строках не показывает число: только «нет данных».
+  const modelFmt = m => m.partial ? '—' : fmt(m.value, m.unit === '%' ? 1 : 3);
   // Вопрос о модели: формула, итог, зона и вклад каждого фактора — ровно то,
   // что видно на карточке, плюс вопрос о смысле результата.
   function riskAsk(a, m) {
@@ -5993,12 +6159,14 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   function viewRisk() {
     const a = A(); if (!a) return emptyState();
     const years = a.ctxs.map(x => x.year);
-    const votes = [0, 1, 2].map(z => a.models.filter(m => m.zone === z).length);
+    // Голоса — только модели с полными данными: пропуск не голосует.
+    const rs = riskStats(a), full = rs.full;
+    const votes = [0, 1, 2].map(z => full.filter(m => m.zone === z).length);
     const zoneName = ['Высокий риск', 'Неопределённость', 'Низкий риск'];
     const zoneColor = ['red', 'amber', 'green'];
 
     const cards = a.models.map(function (m, i) {
-      const col = zoneColor[m.zone];
+      const col = m.partial ? 'dim' : zoneColor[m.zone];
       let inner = '';
       if (m.terms) {
         const maxC = Math.max(...m.terms.map(t => Math.abs(t.c)), 0.0001);
@@ -6012,8 +6180,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       }
       return '<div class="mcard" style="--mc:var(--' + col + ');animation-delay:' + i * 40 + 'ms">' +
         '<div class="mcard-top"><div><h3>' + h(m.name) + '</h3><div class="mcard-formula">' + h(m.formula) + '</div></div>' +
-        '<div class="mcard-val"><b>' + modelFmt(m) + '</b><span style="font-size:11px;color:var(--muted)">' + h(m.unit) + '</span>' +
-        '<div class="zone-badge">' + h(m.label) + '</div></div></div>' + inner +
+        '<div class="mcard-val"' + (m.partial ? ' title="' + h(missTitle(m.missing)) + '"' : '') + '><b>' + modelFmt(m) + '</b><span style="font-size:11px;color:var(--muted)">' + h(m.unit) + '</span>' +
+        '<div class="zone-badge">' + h(m.partial ? MISS : m.label) + '</div></div></div>' + inner +
         '<div class="mnote">' + h(m.note) + '</div>' +
         '<div style="padding:0 15px 12px"><button class="btn sm ghost" data-act="risk-explain" data-id="' + m.id + '">' + L.icon('sparkle', 12) + 'Объяснить</button></div></div>';
     }).join('');
@@ -6022,7 +6190,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       const vals = a.ctxs.map(function (ctx) {
         const ms = E.models(ctx, S.params);
         const m = ms.find(x => x.id === id);
-        return m ? m.value : null;
+        return m && !m.partial ? m.value : null;
       });
       const nm = (a.models.find(m => m.id === id) || {}).name || id;
       return { name: nm.replace('Модель ', ''), color: P().series[i % 8], values: vals };
@@ -6030,14 +6198,17 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
 
     const dn = a.donor;
     return '<div class="grid-2">' +
-      '<div class="card"><div class="card-head"><div><h3>' + L.icon('shield', 15, 'var(--' + a.rating.color + ')') + 'Сводный вердикт</h3><div class="sub">' + a.models.length + ' моделей · ' + years[years.length - 1] + ' год</div></div></div>' +
+      '<div class="card"><div class="card-head"><div><h3>' + L.icon('shield', 15, 'var(--' + a.rating.color + ')') + 'Сводный вердикт</h3><div class="sub">' + a.models.length + ' моделей · ' + years[years.length - 1] + ' год' +
+      (rs.skipped ? ' · ' + full.length + ' с данными' : '') + '</div></div></div>' +
       '<div class="card-body">' +
       '<div style="display:flex;gap:14px;align-items:center;margin-bottom:12px">' +
       '<div style="font:700 40px/1 var(--mono);color:var(--' + a.rating.color + ')">' + a.ratingScore + '</div>' +
-      '<div><div style="font-weight:650">' + h(a.rating.label) + ' · ' + h(a.rating.code) + '</div><div style="color:var(--muted);font-size:12px">' + h(dn.name) + ' · ' + dn.points + ' баллов</div></div></div>' +
+      '<div><div style="font-weight:650">' + h(a.rating.label) + ' · ' + h(a.rating.code) + '</div><div style="color:var(--muted);font-size:12px">' +
+      h(dn.partial ? 'класс ДН не определён: нет данных' : dn.name + ' · ' + dn.points + ' баллов') + '</div></div></div>' +
       [0, 1, 2].map(z => '<div style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><span style="color:var(--' + zoneColor[z] + ')">' + zoneName[z] + '</span><b style="font-family:var(--mono)">' + votes[z] + '</b></div>' +
-        '<div class="meter" style="--gc:var(--' + zoneColor[z] + ')"><i style="width:' + (votes[z] / a.models.length * 100) + '%"></i></div></div>').join('') +
-      '<div class="hint-box" style="margin-top:12px">Интегральный балл = 80 % нормированных коэффициентов (веса настраиваются) + 20 % голосов моделей банкротства. Отрицательные чистые активы ограничивают балл 22 пунктами, убыток отчётного года — 48.</div>' +
+        '<div class="meter" style="--gc:var(--' + zoneColor[z] + ')"><i style="width:' + (votes[z] / (full.length || 1) * 100) + '%"></i></div></div>').join('') +
+      '<div class="hint-box" style="margin-top:12px">Интегральный балл = 80 % нормированных коэффициентов (веса настраиваются) + 20 % голосов моделей банкротства. Отрицательные чистые активы ограничивают балл 22 пунктами, убыток отчётного года — 48.' +
+      (rs.skipped ? ' ' + rs.skipped + ' моделей' + (dn.partial ? ' и класс ДН' : '') + ' не голосуют: не заполнены строки.' : (dn.partial ? ' Класс ДН не голосует: не заполнены строки.' : '')) + '</div>' +
       '</div></div>' +
       '<div class="card"><div class="card-head"><div><h3>' + L.icon('trend', 15, 'var(--cyan)') + 'Динамика оценок по годам</h3><div class="sub">выберите модели для сравнения</div></div></div>' +
       '<div class="card-body"><div class="chips" style="margin:0 0 10px">' +
@@ -6058,13 +6229,17 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     const cell = (t, tone, b) => ({ t: t, tone: tone, color: tone ? toneHex[tone] : undefined, b: b });
     const now = new Date();
     const dateStr = now.toLocaleDateString('ru-RU', { day: '2-digit', month: 'long', year: 'numeric' });
+    // Риск-часть отчёта опирается только на модели с полными данными.
+    const rs = riskStats(a);
 
     B.push({ type: 'title', company: c, years: years, date: dateStr });
     B.push({ type: 'h2', text: 'Резюме' });
     B.push({
       type: 'callout', tone: a.rating.zone === 2 ? 'good' : a.rating.zone === 1 ? 'warn' : 'bad',
       text: 'Интегральная оценка финансового состояния — ' + a.ratingScore + ' из 100 (' + a.rating.label + ', условный рейтинг ' + a.rating.code + '). ' +
-        a.donor.name + '. По ' + a.models.filter(m => m.zone === 0).length + ' из ' + a.models.length + ' моделей вероятность банкротства высокая.' +
+        (a.donor.partial ? 'Класс платёжеспособности не определён: не заполнены строки.' : a.donor.name + '.') +
+        ' По ' + rs.bad + ' из ' + rs.full.length + ' моделей с полными данными вероятность банкротства высокая.' +
+        (rs.skipped ? ' ' + rs.skipped + ' моделей не оценены и не голосуют за рейтинг.' : '') +
         (a.completeness.criticalMissing.length
           ? ' Оценка предварительная: не заполнено ' + a.completeness.criticalMissing.length + ' строк, ' + a.completeness.partial + ' коэффициентов оставлены без оценки.'
           : '')
@@ -6190,9 +6365,20 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     B.push({
       type: 'table', widths: [4200, 1600, 1400, 2000],
       rows: [['Модель', 'Формула', 'Значение', 'Заключение']].concat(
-        a.models.map(m => [cell(m.name), cell(m.formula), cell(fmt(m.value, m.unit === '%' ? 1 : 3), null, true), cell(m.label, m.zone === 2 ? 'good' : m.zone === 1 ? 'warn' : 'bad')]))
+        a.models.map(m => m.partial
+          ? [cell(m.name), cell(m.formula), cell('—'), cell('нет данных')]
+          : [cell(m.name), cell(m.formula), cell(fmt(m.value, m.unit === '%' ? 1 : 3), null, true), cell(m.label, m.zone === 2 ? 'good' : m.zone === 1 ? 'warn' : 'bad')]))
     });
-    B.push({ type: 'p', text: 'Классификация Донцовой — Никифоровой: ' + a.donor.name + ' (' + a.donor.points + ' баллов из 100). Модели зарубежного происхождения применены к российской отчётности без корректировки на отраслевую специфику, поэтому их результаты рассматриваются совместно с системой коэффициентов.' });
+    B.push({
+      type: 'p',
+      text: (a.donor.partial
+        ? 'Классификация Донцовой — Никифоровой не определена: не заполнено ' + missText(a.donor.missing) + '. '
+        : 'Классификация Донцовой — Никифоровой: ' + a.donor.name + ' (' + a.donor.points + ' баллов из 100). ') +
+        (rs.skipped
+          ? 'Модели, опирающиеся на незаполненные строки (' + rs.skipped + '), показаны как «нет данных» и не участвуют в интегральном балле: пустая ячейка — не ноль. '
+          : 'Все модели рассчитаны на заполненных строках. ') +
+        'Модели зарубежного происхождения применены к российской отчётности без корректировки на отраслевую специфику, поэтому их результаты рассматриваются совместно с системой коэффициентов.'
+    });
 
     B.push({ type: 'h2', text: '9. Выводы' });
     a.conclusions.filter(x => x.grp !== 'rec').forEach(cn => { B.push({ type: 'h3', text: cn.title }); B.push({ type: 'p', text: cn.text }); });

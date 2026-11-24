@@ -5,7 +5,9 @@
    года (ctx.c), параметры (ctx.params), общие факторы X (ctx.x) и коллектор
    ctx.push: модель кладёт в него свой результат. null означает «модель не
    применима к этим данным» (например, нет собственного капитала для X₄).
-   Добавление модели — одна запись здесь, без правки analyze().
+   need — строки и доп. показатели, из которых модель берёт числа: если хоть
+   одна не заполнена, модель получает partial и не голосует за рейтинг.
+   Добавление модели — две строки здесь (need и compute), без правки analyze().
    ========================================================================== */
 (function (root) {
   'use strict';
@@ -24,6 +26,7 @@
     {
       id: 'altman5',
       name: 'Модель Альтмана Z′ · непубличные компании',
+      need: { c: ['1600', '1200', '1500', '1370', '2300', '2330', '1300', '1400', '2110'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -40,6 +43,7 @@
     {
       id: 'altmanZ2',
       name: 'Модель Альтмана Z″ · непроизводственные компании',
+      need: { c: ['1600', '1200', '1500', '1370', '2300', '2330', '1300', '1400'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -55,6 +59,7 @@
     {
       id: 'taffler',
       name: 'Модель Таффлера',
+      need: { c: ['2200', '1500', '1200', '1400', '1600', '2110'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -71,6 +76,7 @@
     {
       id: 'lis',
       name: 'Модель Лиса',
+      need: { c: ['1200', '1500', '2200', '1370', '1600', '1300', '1400'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -86,6 +92,7 @@
     {
       id: 'springate',
       name: 'Модель Спрингейта',
+      need: { c: ['1200', '1500', '1600', '2300', '2330', '2110'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -101,6 +108,7 @@
     {
       id: 'ohlson',
       name: 'Модель Ольсона · O-score',
+      need: { c: ['1600', '1400', '1500', '1200', '2400'], p: ['2400'], e: ['amort'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -127,6 +135,7 @@
     {
       id: 'beaver',
       name: 'Система показателей Бивера',
+      need: { c: ['2400', '1400', '1500', '1600', '1200'], e: ['amort'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -156,6 +165,7 @@
     {
       id: 'saifulin',
       name: 'Модель Сайфуллина — Кадыкова',
+      need: { c: ['1300', '1100', '1200', '1500', '2110', '1600', '2200', '2400'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -173,6 +183,7 @@
     {
       id: 'irkutsk',
       name: 'Иркутская модель (ИГЭА)',
+      need: { c: ['1200', '1500', '1600', '2400', '1300', '2110', '2120', '2210', '2220'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;
@@ -189,6 +200,7 @@
     {
       id: 'fedorova',
       name: 'Двухфакторная модель Федоровой',
+      need: { c: ['1200', '1500', '1400', '1600'] },
       compute: function (ctx) {
         const c = ctx.c, params = ctx.params, push = ctx.push;
         const TA = ctx.x.TA, x1 = ctx.x.x1, x2 = ctx.x.x2, x3 = ctx.x.x3, x4 = ctx.x.x4, x5 = ctx.x.x5;

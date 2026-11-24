@@ -100,6 +100,8 @@
     return {
       year: y.year, idx: idx, b: b, p: p, prev: prevRaw, x: x, params: params,
       presence: presence,
+      // Исходные значения года: проверки отчётности сверяют их, а не результаты пересчёта.
+      raw: y.basis || y.data || {},
       A: A, L: L, E: E, CA: CA, CL: CL, NCA: NCA, cash: cash, stInv: stInv, ar: ar, inv: inv, ap: ap,
       debt: debt, sales: sales, gp: gp, op: op, ebt: ebt, np: np, interest: interest, cogs: cogs,
       costs: costs, amort: amort, ebit: ebit, ebitda: ebitda, wc: wc, ownWc: ownWc, sos: sos,
@@ -187,7 +189,7 @@
   // общие факторы X и сбор результатов; состав моделей задаётся реестром.
   const MODELS = createBankruptcyModels({ div: div, num: num, pct: pct });
 
-  function models(c, params) {
+  function models(c, params, prevPresence) {
     const TA = c.A || 1;
     const x = {
       TA: TA,
@@ -198,7 +200,16 @@
     MODELS.forEach(function (entry) {
       let result = null;
       entry.compute({ c: c, params: params, x: x, push: function (m) { result = m; } });
-      if (result) { result.id = entry.id; result.name = entry.name; out.push(result); }
+      if (result) {
+        // Модель, опирающаяся на пропущенные строки, остаётся справочной и не
+        // голосует за рейтинг: пустая ячейка — не ноль.
+        const missing = COMP.missingFor(entry.need, c.presence, prevPresence || null);
+        result.partial = missing.length > 0;
+        result.missing = missing;
+        result.id = entry.id;
+        result.name = entry.name;
+        out.push(result);
+      }
     });
     return out;
   }
@@ -214,7 +225,12 @@
     pts += sosInv === null ? 0 : (sosInv >= 0.5 ? 20 : sosInv >= 0.1 ? 12 : sosInv > 0 ? 5 : 0);
     const cls = pts >= 85 ? 1 : pts >= 65 ? 2 : pts >= 45 ? 3 : pts >= 25 ? 4 : 5;
     const names = ['', '1 класс · высшая надёжность', '2 класс · надёжное', '3 класс · удовлетворительное', '4 класс · проблемное', '5 класс · кризисное'];
-    return { points: pts, cls: cls, name: names[cls], zone: cls <= 2 ? 2 : cls === 3 ? 1 : 0 };
+    // Баллы по неполным строкам — справочные: класс не подтверждает надёжность.
+    const missing = COMP.missingFor(COMP.CALCS.donor, c.presence, null);
+    return {
+      points: pts, cls: cls, name: names[cls], zone: cls <= 2 ? 2 : cls === 3 ? 1 : 0,
+      partial: missing.length > 0, missing: missing
+    };
   }
 
   /* ------------------------------------------------------- интегральный рейтинг */
@@ -280,12 +296,54 @@
     const taxBurden = div(c.np, c.ebt), intBurden = div(c.ebt, c.ebit), opMargin = div(c.ebit, c.sales);
     // Разложение — такой же расчёт по строкам, как коэффициент: пропуск
     // делает ROE справочным, а не проверенным.
-    const missing = COMP.dupontMissing(c.presence, prevPresence || null);
+    const missing = COMP.missingFor(COMP.CALCS.dupont, c.presence, prevPresence || null);
     return {
       margin: margin * 100, turn: turn, lev: lev, roe: roe,
       partial: missing.length > 0, missing: missing,
       five: (taxBurden !== null && intBurden !== null && opMargin !== null) ? { tax: taxBurden, interest: intBurden, margin: opMargin * 100, turn: turn, lev: lev } : null
     };
+  }
+
+  /* ------------------------------------------------- проверки исходных значений */
+  // Отрицательные значения допустимы только там, где они имеют смысл:
+  // непокрытый убыток и результат переоценки. Остальные строки вводятся
+  // положительными — расходы учитываются знаком в формуле, а не в ячейке.
+  const NEG_OK = ['1370', '2510', '2520'];
+  // Итоги, которые сверяются с суммами строк, если источник их передал
+  // (например, выгрузка с уже посчитанными итогами). Пересчёт из строк
+  // остаётся основным: пустая ячейка не превращается в итог.
+  const TOTAL_CODES = ['1100', '1200', '1600', '1300', '1400', '1500', '1700', '2100', '2200', '2300', '2400', '2500'];
+
+  function givenTotals(raw) {
+    const out = [];
+    if (!raw) return out;
+    TOTAL_CODES.forEach(function (code) {
+      const v = raw[code];
+      if (v === undefined || v === null || v === '') return;
+      out.push({ code: code, value: num(v) });
+    });
+    return out;
+  }
+  /** Расхождения «итог из источника ≠ сумма строк», допуск 0,5 тыс. ₽. */
+  function totalsMismatch(c) {
+    return givenTotals(c.raw).map(function (t) {
+      return { code: t.code, given: t.value, sum: c.b[t.code], diff: t.value - c.b[t.code] };
+    }).filter(t => Math.abs(t.diff) >= 0.5);
+  }
+  /** Строки, введённые отрицательными там, где это невозможно. */
+  function negativeLines(c) {
+    const raw = c.raw || {};
+    return ALL_LINES.filter(l => l.input && NEG_OK.indexOf(l.code) < 0).map(function (l) {
+      return { code: l.code, label: l.label, value: num(raw[l.code]) };
+    }).filter(x => x.value < 0);
+  }
+  /** Налог на прибыль против 2300 × ставка. Допуск — округление в отчётности
+      и различия ПБУ 18/02, поэтому не больше 6 п. п. от прибыли до налога. */
+  function taxCheck(c) {
+    const tax = c.p['2410'];
+    const expect = Math.max(0, c.ebt) * c.taxRate;
+    const tol = Math.max(0.5, Math.abs(c.ebt) * 0.06);
+    return { rate: c.taxRate, tax: tax, ebt: c.ebt, expect: expect, diff: tax - expect, ok: Math.abs(tax - expect) <= tol };
   }
 
   /* ------------------------------------------------------------- главный API */
@@ -297,7 +355,7 @@
       const values = ctxs.map(c => { let v; try { v = r.f(c, ctxs); } catch (e) { v = null; } return (v === null || !isFinite(v)) ? null : v; });
       // Пропуски считаются и по каждому году: в таблице видно, где значение
       // опирается на незаполненные строки, а не только в отчётном году.
-      const missingYears = ctxs.map((c, i) => COMP.ratioMissing(r.id, c.presence, i > 0 ? ctxs[i - 1].presence : null));
+      const missingYears = ctxs.map((c, i) => COMP.missingFor(COMP.NEEDS[r.id], c.presence, i > 0 ? ctxs[i - 1].presence : null));
       const miss = missingYears[missingYears.length - 1];
       const partial = miss.length > 0;
       const v = values[values.length - 1];
@@ -318,19 +376,27 @@
   }
 
   /** Риск-профиль: модели банкротства, класс ДН, интегральный балл. */
-  function riskProfile(rows, last, prm) {
-    const ms = models(last, prm);
+  function riskProfile(rows, last, prm, prevPresence) {
+    const ms = models(last, prm, prevPresence);
     const dn = donorClass(last);
     const sc = scoreGroups(rows, prm);
-    // модели риска корректируют интегральный балл (до ±12 пунктов)
-    const riskVotes = ms.filter(m => m.kind !== 'beaver').concat([dn]);
-    const riskAvg = riskVotes.length ? riskVotes.reduce((s, m) => s + m.zone, 0) / riskVotes.length : 1;
-    let adjusted = clamp(Math.round(sc.total * 0.8 + (riskAvg / 2) * 100 * 0.2), 0, 100);
+    // Голосуют только модели и класс ДН, целиком обеспеченные заполненными
+    // строками: иначе пропуск превратился бы в уверенную зону.
+    const riskVotes = ms.filter(m => m.kind !== 'beaver' && !m.partial);
+    if (!dn.partial) riskVotes.push(dn);
+    const riskAvg = riskVotes.length ? riskVotes.reduce((s, m) => s + m.zone, 0) / riskVotes.length : null;
+    // Без полных голосов риск-компонента не участвует: балл равен оценке групп.
+    let adjusted = riskAvg === null
+      ? sc.total
+      : clamp(Math.round(sc.total * 0.8 + (riskAvg / 2) * 100 * 0.2), 0, 100);
     if (last.E <= 0) adjusted = Math.min(adjusted, 22);          // отрицательные чистые активы
     else if (last.np < 0) adjusted = Math.min(adjusted, 48);     // убыток отчётного года
     if (last.A <= 0) adjusted = 0;
     const rating = ratingOf(adjusted);
-    return { models: ms, donor: dn, score: sc, ratingScore: adjusted, rating: rating };
+    return {
+      models: ms, donor: dn, score: sc, ratingScore: adjusted, rating: rating,
+      votes: riskVotes.length, votesTotal: ms.filter(m => m.kind !== 'beaver').length + 1
+    };
   }
 
   /** Проверки отчётности и «золотое правило экономики». */
@@ -338,9 +404,35 @@
     const checks = [];
     const diff = last.A - last.b['1700'];
     checks.push({ id: 'balance', ok: Math.abs(diff) < 0.5, label: 'Актив = Пассив', detail: Math.abs(diff) < 0.5 ? 'Баланс сходится' : 'Расхождение ' + fmtNum(diff) + ' тыс. ₽', severity: Math.abs(diff) < 0.5 ? 'ok' : 'bad' });
+    const sums = totalsMismatch(last);
+    const given = givenTotals(last.raw);
+    checks.push({
+      id: 'sums', ok: sums.length === 0, label: 'Итоги = суммы строк',
+      detail: sums.length
+        ? sums.slice(0, 3).map(x => 'стр. ' + x.code + ': в источнике ' + fmtNum(x.given) + ', по строкам ' + fmtNum(x.sum)).join('; ')
+        : (given.length
+          ? 'Заявленные итоги (' + given.length + ') совпадают с суммами строк'
+          : 'Итоги пересчитаны из строк — расхождений нет'),
+      severity: sums.length ? 'bad' : 'ok'
+    });
     checks.push({ id: 'equity', ok: last.E > 0, label: 'Собственный капитал > 0', detail: last.E > 0 ? 'Чистые активы положительны' : 'Чистые активы отрицательны — признаки несостоятельности', severity: last.E > 0 ? 'ok' : 'bad' });
     checks.push({ id: 'naEq', ok: last.E >= last.b['1310'], label: 'Чистые активы ≥ уставного капитала', detail: last.E >= last.b['1310'] ? 'Требование ст. 30 ФЗ об ООО выполнено' : 'Нарушение: требуется уменьшение УК или ликвидация', severity: last.E >= last.b['1310'] ? 'ok' : 'warn' });
     checks.push({ id: 'profit', ok: last.np > 0, label: 'Прибыльность периода', detail: last.np > 0 ? 'Чистая прибыль ' + fmtNum(last.np) : 'Убыток ' + fmtNum(last.np), severity: last.np > 0 ? 'ok' : 'bad' });
+    const tx = taxCheck(last);
+    checks.push({
+      id: 'tax', ok: tx.ok, label: 'Налог на прибыль = 2300 × ставка',
+      detail: '2410 = ' + fmtNum(tx.tax) + ', ставка ' + fmtNum(tx.rate * 100, 1) + ' % от 2300 (' + fmtNum(tx.ebt) + ') = ' + fmtNum(tx.expect) +
+        (tx.ok ? '' : ' — расхождение ' + fmtNum(tx.diff) + ' тыс. ₽'),
+      severity: tx.ok ? 'ok' : 'warn'
+    });
+    const negs = negativeLines(last);
+    checks.push({
+      id: 'negatives', ok: negs.length === 0, label: 'Нет отрицательных значений, которых быть не может',
+      detail: negs.length
+        ? negs.slice(0, 4).map(x => x.code + ' = ' + fmtNum(x.value)).join('; ') + ' — активы и расходы вводятся положительными'
+        : 'Отрицательных строк нет',
+      severity: negs.length ? 'bad' : 'ok'
+    });
     const gr = goldenRule(last);
     if (gr) checks.push({ id: 'golden', ok: gr.ok, label: '«Золотое правило экономики»', detail: gr.ok ? 'T прибыли > T выручки > T активов > 100 %' : (gr.partial ? 'Выполнено частично (прибыль отстаёт)' : 'Нарушено: экстенсивный рост'), severity: gr.ok ? 'ok' : (gr.partial ? 'warn' : 'bad') });
     if (completeness) {
@@ -367,10 +459,12 @@
     const rows = ratioRows(ctxs, prm, industryId);
     const byId = {}; rows.forEach(r => byId[r.id] = r);
     const completeness = COMP.summary(ctxs.map(c => c.presence), rows);
+    // Полнота предыдущего года нужна средним, разложению ROE и моделям с динамикой.
+    const prevPresence = ctxs.length > 1 ? ctxs[ctxs.length - 2].presence : null;
     // Разложение ROE считается один раз: тот же объект уходит и в выводы.
-    const dup = dupont(last, ctxs.length > 1 ? ctxs[ctxs.length - 2].presence : null);
+    const dup = dupont(last, prevPresence);
 
-    const risk = riskProfile(rows, last, prm);
+    const risk = riskProfile(rows, last, prm, prevPresence);
     const ms = risk.models, dn = risk.donor, sc = risk.score;
     const adjusted = risk.ratingScore, rating = risk.rating;
     const integrity = integrityChecks(last, completeness);
@@ -379,6 +473,7 @@
       company: company, params: prm, ctxs: ctxs, last: last, rows: rows, byId: byId,
       completeness: completeness,
       models: ms, donor: dn, score: sc, rating: rating, ratingScore: adjusted,
+      riskVotes: risk.votes, riskVotesTotal: risk.votesTotal,
       vertical: vertical(ctxs),
       horizontal: horizontal(ctxs, ['1600', '1100', '1200', '1300', '1400', '1500', '2110', '2100', '2200', '2300', '2400']),
       golden: gr, dupont: dup, checks: checks,
@@ -413,9 +508,13 @@
     out.push({
       grp: 'summary', title: 'Интегральная оценка',
       text: 'Финансовое состояние «' + company.name + '» по итогам ' + last.year + ' года оценено в ' + score + ' баллов из 100 — ' + rating.label.toLowerCase() + ' (условный рейтинг ' + rating.code + '). ' +
-        'Класс платёжеспособности по Донцовой — Никифоровой: ' + dn.name + ' (' + dn.points + ' баллов из 100). ' +
-        'Из ' + ms.length + ' моделей прогнозирования банкротства ' + ms.filter(m => m.zone === 0).length + ' указывают на высокий риск, ' +
-        ms.filter(m => m.zone === 2).length + ' — на низкий.',
+        (dn.partial
+          ? 'Класс платёжеспособности по Донцовой — Никифоровой не определён: не заполнено ' + dn.missing.map(COMP.labelOf).join(', ') + '. '
+          : 'Класс платёжеспособности по Донцовой — Никифоровой: ' + dn.name + ' (' + dn.points + ' баллов из 100). ') +
+        'Из ' + ms.length + ' моделей прогнозирования банкротства ' +
+        ms.filter(m => m.zone === 0 && !m.partial).length + ' указывают на высокий риск, ' +
+        ms.filter(m => m.zone === 2 && !m.partial).length + ' — на низкий.' +
+        (ms.filter(m => m.partial).length ? ' ' + ms.filter(m => m.partial).length + ' моделей без оценки: не заполнены строки.' : ''),
       tone: rating.zone === 2 ? 'good' : rating.zone === 1 ? 'warn' : 'bad'
     });
 
@@ -508,6 +607,8 @@
   /** Экономические показатели по годам: значения, изменение за год.
       Чистая функция контекстов — коэффициенты и модели не затрагивает. */
   function economicRows(ctxs) {
+    const lastPres = ctxs[ctxs.length - 1].presence;
+    const prevPres = ctxs.length > 1 ? ctxs[ctxs.length - 2].presence : null;
     return ECON_ROWS.map(function (r) {
       const values = ctxs.map(function (c) {
         let v; try { v = r.f(c, ctxs); } catch (e) { v = null; }
@@ -515,9 +616,12 @@
       });
       const value = values[values.length - 1];
       const prev = values.length > 1 ? values[values.length - 2] : null;
+      // Показатель, считанный по пропущенным строкам, — справочный.
+      const missing = COMP.missingFor(r.need, lastPres, prevPres);
       return {
         id: r.id, grp: r.grp, name: r.name, short: r.short, unit: r.unit, dir: r.dir, note: r.note,
-        values: values, value: value, delta: (value !== null && prev !== null) ? value - prev : null
+        values: values, value: value, delta: (value !== null && prev !== null) ? value - prev : null,
+        partial: missing.length > 0, missing: missing
       };
     });
   }
@@ -535,7 +639,9 @@
       const value = src ? src.value : null;
       const prev = values.length > 1 ? values[values.length - 2] : null;
       const norm = d.target.slice();
-      const status = statusOf(value, norm, d.dir);
+      // KPI, опирающийся на пропущенные строки, не получает светофор.
+      const partial = !!(src && src.partial);
+      const status = partial ? 'na' : statusOf(value, norm, d.dir);
       let deviation = null;
       if (value !== null && isFinite(value)) {
         if (d.dir === 'range') {
@@ -553,7 +659,8 @@
         cfo: d.cfo, period: d.period, target: norm, note: d.note,
         values: values, value: value, prev: prev,
         delta: (value !== null && prev !== null) ? value - prev : null,
-        deviation: deviation, status: status
+        deviation: partial ? null : deviation, status: status,
+        partial: partial, missing: (src && src.missing) ? src.missing : []
       };
     });
     const counts = { good: 0, warn: 0, bad: 0, na: 0 };
@@ -670,6 +777,8 @@
     MGMT_KPIS: MGMT.MGMT_KPIS, MGMT_LEVERS: MGMT.MGMT_LEVERS, FORECAST_METHODS: MGMT.FORECAST_METHODS,
     managementKpis: managementKpis, applyDupontLevers: MGMT.applyDupontLevers, forecastSeries: MGMT.forecastSeries,
     analyze: analyze, balancePlug: balancePlug, models: models, donorClass: donorClass, dupont: dupont, goldenRule: goldenRule,
+    totalsMismatch: totalsMismatch, givenTotals: givenTotals, negativeLines: negativeLines, taxCheck: taxCheck,
+    NEG_OK: NEG_OK, TOTAL_CODES: TOTAL_CODES,
     statusOf: statusOf, health: health, normFor: normFor, ratingOf: ratingOf, seedCompanies: seedCompanies,
     sanitizeYears: sanitizeYears, sanitizeCompany: sanitizeCompany, sanitizeCompanies: sanitizeCompanies,
     sanitizeCompaniesReport: sanitizeCompaniesReport,

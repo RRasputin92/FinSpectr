@@ -71,7 +71,7 @@ npm run installer    # dist/installer.exe
 ```bash
 npm run build        # собрать index.html из src/
 npm run build:check  # проверить, что index.html совпадает с src/ (код выхода 1 при расхождении)
-npm test             # 89 unit-тестов на node:test
+npm test             # 113 unit-тестов на node:test
 npm run installer    # установщик dist/installer.exe
 ```
 
@@ -83,7 +83,7 @@ npm run installer    # установщик dist/installer.exe
 ```
 src/            исходники: shell.html, styles.css и 13 модулей
 scripts/        build.mjs — сборка бандла, build-installer.mjs и make-icon.mjs — установщик
-test/           89 unit-тестов и золотые фикстуры
+test/           113 unit-тестов и золотые фикстуры
 qa.mjs          131 проверка в реальном браузере + скриншоты в shots/
 testdata/       примеры .xlsx для импорта
 docs/           документация

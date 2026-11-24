@@ -514,6 +514,8 @@ table.data th:first-child { z-index: 4; }
 table.data tbody tr { transition: background .16s; }
 table.data tbody tr:hover td { background: color-mix(in srgb, var(--brand) 7%, transparent); }
 table.data tbody tr:hover td:first-child { background: color-mix(in srgb, var(--brand) 12%, var(--ink-860)); }
+/* В светлой теме «чернильный» фон ячейки давал тёмную плашку с тёмным текстом. */
+[data-theme="light"] table.data tbody tr:hover td:first-child { background: color-mix(in srgb, var(--brand) 12%, rgba(255, 253, 248, .97)); }
 table.data .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 table.data .grp-row td { background: linear-gradient(90deg, color-mix(in srgb, var(--gc) 18%, transparent), transparent) !important; font-weight: 700; font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--text); position: static; }
 table.data .tot-row td { font-weight: 700; background: color-mix(in srgb, var(--blue) 8%, transparent); }

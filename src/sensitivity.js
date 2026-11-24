@@ -16,6 +16,9 @@
   const VOLUME_STEPS = [90, 95, 100, 105, 110];
   /* Плечо tornado по умолчанию: ±10 % к факту. */
   const SHIFT = 10;
+  /* Строки, без которых сетка, tornado и безубыточность считаются по нулям:
+     2400 раскрывается до всех вводимых строк ОФР, амортизация нужна EBITDA. */
+  const NEED = { c: ['2400'], e: ['amort'] };
 
   const num = function (v, dflt) { return (typeof v === 'number' && isFinite(v)) ? v : dflt; };
   const clamp = function (v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; };
@@ -108,6 +111,7 @@
     PRICE_STEPS: PRICE_STEPS,
     VOLUME_STEPS: VOLUME_STEPS,
     SHIFT: SHIFT,
+    NEED: NEED,
     priceVolumeGrid: priceVolumeGrid,
     tornado: tornado,
     breakeven: breakeven
