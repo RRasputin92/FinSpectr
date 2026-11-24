@@ -7,6 +7,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:check": "node scripts/build.mjs --check",
+    "installer": "node scripts/build-installer.mjs",
+    "icon": "node scripts/make-icon.mjs",
     "test": "node --test test/"
   },
   "keywords": [],

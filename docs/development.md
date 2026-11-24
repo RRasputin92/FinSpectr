@@ -19,12 +19,17 @@ IIFE, публикующая объект в `globalThis`; в Node те же ф�
 
 ```
 src/            shell.html, styles.css, 13 модулей
-scripts/        build.mjs — сборка и проверка бандла
+scripts/        build.mjs — сборка и проверка бандла, build-installer.mjs и make-icon.mjs — установщик
 test/           89 unit-тестов, test/fixtures — золотые числа
 qa.mjs          131 проверка в браузере, скриншоты в shots/
 testdata/       примеры .xlsx
 index.html      собранный бандл (не редактировать вручную)
+installer/      Setup.cs — установщик для Windows (исходник)
+dist/           артефакты установщика (в git не попадают)
 ```
+
+Установщик собирается командой `npm run installer` → `dist/installer.exe`;
+подробности — [Установщик для Windows](installer.md).
 
 ## 3. Модули
 

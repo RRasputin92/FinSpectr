@@ -1,6 +1,9 @@
 # Dependencies
 node_modules/
 
+# Build artefacts (index.html — наоборот, в репозитории)
+dist/
+
 # OS / editor noise
 .DS_Store
 Thumbs.db
