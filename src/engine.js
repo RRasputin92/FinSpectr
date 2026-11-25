@@ -235,18 +235,29 @@
 
   /* ------------------------------------------------------- интегральный рейтинг */
   const GROUP_WEIGHTS = DATA.GROUP_WEIGHTS;
+  // Ниже этого покрытия весов класс считается предварительным: из балла
+  // выпала целая группа — измерение, а не отдельный коэффициент.
+  const COVERAGE_MIN = 0.9;
   function scoreGroups(ratioRows, params) {
     const w = params.weights || GROUP_WEIGHTS;
     const res = {};
+    let weightTotal = 0;
     Object.keys(G).forEach(function (g) {
       const rows = ratioRows.filter(r => r.grp === g && r.status !== 'na' && r.health !== null);
       const v = rows.length ? rows.reduce((s, r) => s + r.health, 0) / rows.length : null;
       res[g] = { value: v, weight: num(w[g]), count: rows.length };
+      weightTotal += num(w[g]);
     });
     let tw = 0, acc = 0;
     Object.keys(res).forEach(function (g) { if (res[g].value !== null) { tw += res[g].weight; acc += res[g].value * res[g].weight; } });
     const total = tw ? acc / tw : 0;
-    return { groups: res, total: Math.round(total * 100) };
+    // Доля весов, на которой реально посчитан балл: перенормировка при
+    // выпавшей группе делает знаменатель меньше 100 %.
+    return {
+      groups: res, total: Math.round(total * 100),
+      weightUsed: tw, weightTotal: weightTotal,
+      coverage: weightTotal > 0 ? tw / weightTotal : 0
+    };
   }
   function ratingOf(score) {
     if (score >= 80) return { code: 'AAA', label: 'Отличное', zone: 2, color: 'green' };
@@ -393,8 +404,12 @@
     else if (last.np < 0) adjusted = Math.min(adjusted, 48);     // убыток отчётного года
     if (last.A <= 0) adjusted = 0;
     const rating = ratingOf(adjusted);
+    // Класс на неполной базе — предварительный: выпала целая группа весов.
+    const provisional = sc.coverage < COVERAGE_MIN;
+    const droppedGroups = Object.keys(sc.groups).filter(g => sc.groups[g].value === null).map(g => G[g].name);
     return {
       models: ms, donor: dn, score: sc, ratingScore: adjusted, rating: rating,
+      coverage: sc.coverage, provisional: provisional, droppedGroups: droppedGroups,
       votes: riskVotes.length, votesTotal: ms.filter(m => m.kind !== 'beaver').length + 1
     };
   }
@@ -473,11 +488,12 @@
       company: company, params: prm, ctxs: ctxs, last: last, rows: rows, byId: byId,
       completeness: completeness,
       models: ms, donor: dn, score: sc, rating: rating, ratingScore: adjusted,
+      weightCoverage: risk.coverage, ratingProvisional: risk.provisional, ratingDroppedGroups: risk.droppedGroups,
       riskVotes: risk.votes, riskVotesTotal: risk.votesTotal,
       vertical: vertical(ctxs),
       horizontal: horizontal(ctxs, ['1600', '1100', '1200', '1300', '1400', '1500', '2110', '2100', '2200', '2300', '2400']),
       golden: gr, dupont: dup, checks: checks,
-      conclusions: conclusions(rows, ms, dn, rating, adjusted, last, dup, prm, company),
+      conclusions: conclusions(rows, ms, dn, rating, adjusted, last, dup, prm, company, risk),
       methodologyCount: RATIOS.length + ms.length + 6
     };
   }
@@ -499,7 +515,7 @@
   }
   function rv(rows, id, dec) { const r = rows.find(x => x.id === id); return r ? fmtNum(r.value, dec === undefined ? 2 : dec) : '—'; }
 
-  function conclusions(rows, ms, dn, rating, score, last, d, prm, company) {
+  function conclusions(rows, ms, dn, rating, score, last, d, prm, company, risk) {
     const out = [];
     const by = {}; rows.forEach(r => by[r.id] = r);
     const st = id => by[id] ? by[id].status : 'na';
@@ -514,7 +530,9 @@
         'Из ' + ms.length + ' моделей прогнозирования банкротства ' +
         ms.filter(m => m.zone === 0 && !m.partial).length + ' указывают на высокий риск, ' +
         ms.filter(m => m.zone === 2 && !m.partial).length + ' — на низкий.' +
-        (ms.filter(m => m.partial).length ? ' ' + ms.filter(m => m.partial).length + ' моделей без оценки: не заполнены строки.' : ''),
+        (ms.filter(m => m.partial).length ? ' ' + ms.filter(m => m.partial).length + ' моделей без оценки: не заполнены строки.' : '') +
+        ' База рейтинга — ' + Math.round(risk.coverage * 100) + ' % весов групп' +
+        (risk.provisional ? ': не оценены ' + risk.droppedGroups.join(', ') + ', поэтому класс предварительный.' : '.'),
       tone: rating.zone === 2 ? 'good' : rating.zone === 1 ? 'warn' : 'bad'
     });
 
@@ -779,7 +797,7 @@
     analyze: analyze, balancePlug: balancePlug, models: models, donorClass: donorClass, dupont: dupont, goldenRule: goldenRule,
     totalsMismatch: totalsMismatch, givenTotals: givenTotals, negativeLines: negativeLines, taxCheck: taxCheck,
     NEG_OK: NEG_OK, TOTAL_CODES: TOTAL_CODES,
-    statusOf: statusOf, health: health, normFor: normFor, ratingOf: ratingOf, seedCompanies: seedCompanies,
+    statusOf: statusOf, health: health, normFor: normFor, ratingOf: ratingOf, scoreGroups: scoreGroups, COVERAGE_MIN: COVERAGE_MIN, seedCompanies: seedCompanies,
     sanitizeYears: sanitizeYears, sanitizeCompany: sanitizeCompany, sanitizeCompanies: sanitizeCompanies,
     sanitizeCompaniesReport: sanitizeCompaniesReport,
     completeness: COMP, COMPLETENESS: COMP,

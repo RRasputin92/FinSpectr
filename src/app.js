@@ -620,6 +620,11 @@
       '<div class="verdict"><div class="k">Модели банкротства</div><div class="v" style="color:var(--' + (rs.bad > 3 ? 'red' : 'green') + ')">' +
       (rs.full.length ? rs.bad + ' из ' + rs.full.length + ' за риск' : 'нет данных') + (rs.skipped ? ' · ' + rs.skipped + ' без данных' : '') + '</div></div>' +
       '<div class="verdict"><div class="k">Отклонений от норм</div><div class="v">' + a.rows.filter(r => r.status === 'bad').length + ' критических · ' + a.rows.filter(r => r.status === 'warn').length + ' пограничных</div></div>' +
+      // Балл нормируется на сумму весов фактически оценённых групп.
+      '<div class="verdict"><div class="k">База рейтинга</div><div class="v"' +
+      (a.ratingProvisional ? ' style="color:var(--amber)"' : '') +
+      (a.ratingDroppedGroups.length ? ' title="Не оценены группы: ' + h(a.ratingDroppedGroups.join(', ')) + '"' : '') + '>' +
+      Math.round(a.weightCoverage * 100) + ' % весов' + (a.ratingProvisional ? ' · предварительный' : '') + '</div></div>' +
       '</div></div></div></section>' +
 
       '<div class="kpi-row">' + kpis.map((k, i) => kpi(Object.assign({ i: i }, k))).join('') + '</div>' +
@@ -1151,7 +1156,8 @@
   function mgmtNoteText(a, k) {
     const lines = [];
     lines.push('ФинСпектр · управленческая записка');
-    lines.push(a.company.name + ' · ' + a.last.year + ' · рейтинг ' + a.ratingScore + ' / 100 (' + a.rating.label + ')');
+    lines.push(a.company.name + ' · ' + a.last.year + ' · рейтинг ' + a.ratingScore + ' / 100 (' + a.rating.label + ')' +
+      (a.ratingProvisional ? ' · предварительный, на ' + Math.round(a.weightCoverage * 100) + ' % весов' : ''));
     lines.push('');
     lines.push('KPI: в цели ' + k.counts.good + ' из ' + k.rows.length + ', пограничных ' + k.counts.warn + ', вне цели ' + k.counts.bad + ' (KPI-скор ' + k.score + ' / 100).');
     k.rows.filter(r => r.status !== 'good').slice(0, 5).forEach(function (r) {
@@ -1661,11 +1667,16 @@
       '<div style="display:flex;gap:14px;align-items:center;margin-bottom:12px">' +
       '<div style="font:700 40px/1 var(--mono);color:var(--' + a.rating.color + ')">' + a.ratingScore + '</div>' +
       '<div><div style="font-weight:650">' + h(a.rating.label) + ' · ' + h(a.rating.code) + '</div><div style="color:var(--muted);font-size:12px">' +
-      h(dn.partial ? 'класс ДН не определён: нет данных' : dn.name + ' · ' + dn.points + ' баллов') + '</div></div></div>' +
+      h(dn.partial ? 'класс ДН не определён: нет данных' : dn.name + ' · ' + dn.points + ' баллов') + '</div>' +
+      '<div style="color:var(--' + (a.ratingProvisional ? 'amber' : 'muted') + ');font-size:12px">база: ' + Math.round(a.weightCoverage * 100) + ' % весов' +
+      (a.ratingProvisional ? ' · класс предварительный' : '') + '</div></div></div>' +
       [0, 1, 2].map(z => '<div style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><span style="color:var(--' + zoneColor[z] + ')">' + zoneName[z] + '</span><b style="font-family:var(--mono)">' + votes[z] + '</b></div>' +
         '<div class="meter" style="--gc:var(--' + zoneColor[z] + ')"><i style="width:' + (votes[z] / (full.length || 1) * 100) + '%"></i></div></div>').join('') +
       '<div class="hint-box" style="margin-top:12px">Интегральный балл = 80 % нормированных коэффициентов (веса настраиваются) + 20 % голосов моделей банкротства. Отрицательные чистые активы ограничивают балл 22 пунктами, убыток отчётного года — 48.' +
-      (rs.skipped ? ' ' + rs.skipped + ' моделей' + (dn.partial ? ' и класс ДН' : '') + ' не голосуют: не заполнены строки.' : (dn.partial ? ' Класс ДН не голосует: не заполнены строки.' : '')) + '</div>' +
+      (rs.skipped ? ' ' + rs.skipped + ' моделей' + (dn.partial ? ' и класс ДН' : '') + ' не голосуют: не заполнены строки.' : (dn.partial ? ' Класс ДН не голосует: не заполнены строки.' : '')) +
+      (a.ratingProvisional
+        ? ' Класс предварительный: балл посчитан на ' + Math.round(a.weightCoverage * 100) + ' % весов, не оценены группы ' + h(a.ratingDroppedGroups.join(', ')) + '.'
+        : ' Балл посчитан на ' + Math.round(a.weightCoverage * 100) + ' % весов групп.') + '</div>' +
       '</div></div>' +
       '<div class="card"><div class="card-head"><div><h3>' + L.icon('trend', 15, 'var(--cyan)') + 'Динамика оценок по годам</h3><div class="sub">выберите модели для сравнения</div></div></div>' +
       '<div class="card-body"><div class="chips" style="margin:0 0 10px">' +
@@ -1694,6 +1705,9 @@
     B.push({
       type: 'callout', tone: a.rating.zone === 2 ? 'good' : a.rating.zone === 1 ? 'warn' : 'bad',
       text: 'Интегральная оценка финансового состояния — ' + a.ratingScore + ' из 100 (' + a.rating.label + ', условный рейтинг ' + a.rating.code + '). ' +
+        (a.ratingProvisional
+          ? 'Класс предварительный: балл посчитан на ' + Math.round(a.weightCoverage * 100) + ' % весов, не оценены группы ' + a.ratingDroppedGroups.join(', ') + '. '
+          : 'Балл посчитан на ' + Math.round(a.weightCoverage * 100) + ' % весов групп. ') +
         (a.donor.partial ? 'Класс платёжеспособности не определён: не заполнены строки.' : a.donor.name + '.') +
         ' По ' + rs.bad + ' из ' + rs.full.length + ' моделей с полными данными вероятность банкротства высокая.' +
         (rs.skipped ? ' ' + rs.skipped + ' моделей не оценены и не голосуют за рейтинг.' : '') +
@@ -1969,7 +1983,8 @@
       'Показатели в ' + L.unitName('thous', units()) + ': ' + a.ctxs.map(x =>
         x.year + ' — выручка ' + money(x.sales) + ', чистая прибыль ' + money(x.np) +
         ', активы ' + money(x.A) + ', собственный капитал ' + money(x.E)).join('; ') + '.',
-      'Интегральный рейтинг: ' + a.ratingScore + ' из 100 (' + a.rating.label + ').',
+      'Интегральный рейтинг: ' + a.ratingScore + ' из 100 (' + a.rating.label + '), база — ' + Math.round(a.weightCoverage * 100) + ' % весов групп' +
+        (a.ratingProvisional ? '; класс предварительный, не оценены: ' + a.ratingDroppedGroups.join(', ') : '') + '.',
       'Полнота отчётности за ' + a.last.year + ': заполнено ' + a.completeness.filled + ' из ' + a.completeness.total + ' вводимых строк' +
         (a.completeness.assumed.length
           ? '; не заполнено и принято за ноль: ' + a.completeness.missingLabels.slice(0, 8).join('; ') +
