@@ -2713,18 +2713,29 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
 
   /* ------------------------------------------------------- интегральный рейтинг */
   const GROUP_WEIGHTS = DATA.GROUP_WEIGHTS;
+  // Ниже этого покрытия весов класс считается предварительным: из балла
+  // выпала целая группа — измерение, а не отдельный коэффициент.
+  const COVERAGE_MIN = 0.9;
   function scoreGroups(ratioRows, params) {
     const w = params.weights || GROUP_WEIGHTS;
     const res = {};
+    let weightTotal = 0;
     Object.keys(G).forEach(function (g) {
       const rows = ratioRows.filter(r => r.grp === g && r.status !== 'na' && r.health !== null);
       const v = rows.length ? rows.reduce((s, r) => s + r.health, 0) / rows.length : null;
       res[g] = { value: v, weight: num(w[g]), count: rows.length };
+      weightTotal += num(w[g]);
     });
     let tw = 0, acc = 0;
     Object.keys(res).forEach(function (g) { if (res[g].value !== null) { tw += res[g].weight; acc += res[g].value * res[g].weight; } });
     const total = tw ? acc / tw : 0;
-    return { groups: res, total: Math.round(total * 100) };
+    // Доля весов, на которой реально посчитан балл: перенормировка при
+    // выпавшей группе делает знаменатель меньше 100 %.
+    return {
+      groups: res, total: Math.round(total * 100),
+      weightUsed: tw, weightTotal: weightTotal,
+      coverage: weightTotal > 0 ? tw / weightTotal : 0
+    };
   }
   function ratingOf(score) {
     if (score >= 80) return { code: 'AAA', label: 'Отличное', zone: 2, color: 'green' };
@@ -2871,8 +2882,12 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     else if (last.np < 0) adjusted = Math.min(adjusted, 48);     // убыток отчётного года
     if (last.A <= 0) adjusted = 0;
     const rating = ratingOf(adjusted);
+    // Класс на неполной базе — предварительный: выпала целая группа весов.
+    const provisional = sc.coverage < COVERAGE_MIN;
+    const droppedGroups = Object.keys(sc.groups).filter(g => sc.groups[g].value === null).map(g => G[g].name);
     return {
       models: ms, donor: dn, score: sc, ratingScore: adjusted, rating: rating,
+      coverage: sc.coverage, provisional: provisional, droppedGroups: droppedGroups,
       votes: riskVotes.length, votesTotal: ms.filter(m => m.kind !== 'beaver').length + 1
     };
   }
@@ -2951,11 +2966,12 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       company: company, params: prm, ctxs: ctxs, last: last, rows: rows, byId: byId,
       completeness: completeness,
       models: ms, donor: dn, score: sc, rating: rating, ratingScore: adjusted,
+      weightCoverage: risk.coverage, ratingProvisional: risk.provisional, ratingDroppedGroups: risk.droppedGroups,
       riskVotes: risk.votes, riskVotesTotal: risk.votesTotal,
       vertical: vertical(ctxs),
       horizontal: horizontal(ctxs, ['1600', '1100', '1200', '1300', '1400', '1500', '2110', '2100', '2200', '2300', '2400']),
       golden: gr, dupont: dup, checks: checks,
-      conclusions: conclusions(rows, ms, dn, rating, adjusted, last, dup, prm, company),
+      conclusions: conclusions(rows, ms, dn, rating, adjusted, last, dup, prm, company, risk),
       methodologyCount: RATIOS.length + ms.length + 6
     };
   }
@@ -2977,7 +2993,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   }
   function rv(rows, id, dec) { const r = rows.find(x => x.id === id); return r ? fmtNum(r.value, dec === undefined ? 2 : dec) : '—'; }
 
-  function conclusions(rows, ms, dn, rating, score, last, d, prm, company) {
+  function conclusions(rows, ms, dn, rating, score, last, d, prm, company, risk) {
     const out = [];
     const by = {}; rows.forEach(r => by[r.id] = r);
     const st = id => by[id] ? by[id].status : 'na';
@@ -2992,7 +3008,9 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
         'Из ' + ms.length + ' моделей прогнозирования банкротства ' +
         ms.filter(m => m.zone === 0 && !m.partial).length + ' указывают на высокий риск, ' +
         ms.filter(m => m.zone === 2 && !m.partial).length + ' — на низкий.' +
-        (ms.filter(m => m.partial).length ? ' ' + ms.filter(m => m.partial).length + ' моделей без оценки: не заполнены строки.' : ''),
+        (ms.filter(m => m.partial).length ? ' ' + ms.filter(m => m.partial).length + ' моделей без оценки: не заполнены строки.' : '') +
+        ' База рейтинга — ' + Math.round(risk.coverage * 100) + ' % весов групп' +
+        (risk.provisional ? ': не оценены ' + risk.droppedGroups.join(', ') + ', поэтому класс предварительный.' : '.'),
       tone: rating.zone === 2 ? 'good' : rating.zone === 1 ? 'warn' : 'bad'
     });
 
@@ -3220,6 +3238,80 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   }
   function sanitizeCompanies(list) { return sanitizeCompaniesReport(list).companies; }
 
+  /* -------------------------------------------------- обмен отчётностью CSV */
+  // Пустая ячейка выгружается пустой: при обратной загрузке она остаётся
+  // пропуском, а не становится явным нулём (правило «пустая ячейка ≠ ноль»).
+  function csvNumber(v) { return (typeof v === 'number' && isFinite(v)) ? String(v) : ''; }
+  function statementCsv(company) {
+    const years = company.years.map(y => y.year);
+    const rows = [['Код', 'Показатель'].concat(years).join(';')];
+    ALL_LINES.filter(l => l.input).forEach(function (l) {
+      rows.push([l.code, '"' + l.label + '"'].concat(company.years.map(y => csvNumber(y.data[l.code]))).join(';'));
+    });
+    EXTRAS.forEach(function (x) {
+      rows.push(['x_' + x.key, '"' + x.label + '"'].concat(company.years.map(y => csvNumber((y.extra || {})[x.key]))).join(';'));
+    });
+    return rows.join('\r\n');
+  }
+  // Разбор с учётом кавычек: подписи шаблона содержат запятые («численность, чел.»),
+  // поэтому резать строку по любому из разделителей нельзя — колонки съезжают.
+  function csvDelimiter(line) {
+    const counts = { ';': 0, ',': 0, '\t': 0 };
+    let q = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') { q = !q; continue; }
+      if (!q && counts[ch] !== undefined) counts[ch]++;
+    }
+    // при равенстве приоритет у «;», затем у табуляции, затем у запятой
+    return [';', '\t', ','].reduce((best, d) => counts[d] > counts[best] ? d : best);
+  }
+  function splitCsvLine(line, delim) {
+    const out = [];
+    let cur = '', q = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (q) {
+        if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+        else cur += ch;
+      } else if (ch === '"') q = true;
+      else if (ch === delim) { out.push(cur); cur = ''; }
+      else cur += ch;
+    }
+    out.push(cur);
+    return out;
+  }
+  function readStatementCsv(text) {
+    const lines = String(text).replace(/^\ufeff/, '').split(/\r?\n/).filter(Boolean);
+    if (!lines.length) throw new Error('Файл пуст');
+    const delim = csvDelimiter(lines[0]);
+    return { head: splitCsvLine(lines[0], delim).map(s => s.trim()), rows: lines.slice(1).map(ln => splitCsvLine(ln, delim)) };
+  }
+  // Запись таблицы отчётности в компанию: строка 1 — заголовок с годами, колонка 1 —
+  // код строки (1150, x_amort…). Пустые и нечисловые ячейки пропускаются.
+  function statementRows(company, head, rows) {
+    const yearCols = head.map((v, i) => ({ y: parseInt(v, 10), i: i })).filter(o => /^\d{4}$/.test(String(o.y)));
+    if (!yearCols.length) throw new Error('В заголовке не найдены колонки с годами (например 2023;2024)');
+    let count = 0;
+    rows.forEach(function (cells) {
+      const code = String(cells[0] || '').trim();
+      const isExtra = code.slice(0, 2) === 'x_';           // x_amort, x_headcount…
+      const key = isExtra ? code.slice(2) : code;
+      const knownExtra = isExtra && EXTRAS.some(x => x.key === key);
+      if (!knownExtra && !(LINE_BY_CODE[key] && LINE_BY_CODE[key].input)) return;
+      yearCols.forEach(function (yc) {
+        let y = company.years.find(v => v.year === yc.y);
+        if (!y) { y = { year: yc.y, data: {}, extra: {} }; company.years.push(y); company.years.sort((a, b) => a.year - b.year); }
+        const raw = String(cells[yc.i] === undefined ? '' : cells[yc.i]).replace(/\s/g, '').replace(',', '.');
+        const val = parseFloat(raw);
+        if (raw === '' || !isFinite(val)) return;
+        if (isExtra) y.extra[key] = val; else y.data[key] = val;
+        count++;
+      });
+    });
+    return count;
+  }
+
   /* --------------------------------------------------------------- экспорт */
   function csvOf(analysis, params) {
     const dec = params.decimals;
@@ -3257,11 +3349,13 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     analyze: analyze, balancePlug: balancePlug, models: models, donorClass: donorClass, dupont: dupont, goldenRule: goldenRule,
     totalsMismatch: totalsMismatch, givenTotals: givenTotals, negativeLines: negativeLines, taxCheck: taxCheck,
     NEG_OK: NEG_OK, TOTAL_CODES: TOTAL_CODES,
-    statusOf: statusOf, health: health, normFor: normFor, ratingOf: ratingOf, seedCompanies: seedCompanies,
+    statusOf: statusOf, health: health, normFor: normFor, ratingOf: ratingOf, scoreGroups: scoreGroups, COVERAGE_MIN: COVERAGE_MIN, seedCompanies: seedCompanies,
     sanitizeYears: sanitizeYears, sanitizeCompany: sanitizeCompany, sanitizeCompanies: sanitizeCompanies,
     sanitizeCompaniesReport: sanitizeCompaniesReport,
     completeness: COMP, COMPLETENESS: COMP,
-    csvOf: csvOf, fmtNum: fmtNum, unitLabel: unitLabel, normLabel: normLabel, num: num, div: div, pct: pct
+    csvOf: csvOf, statementCsv: statementCsv, readStatementCsv: readStatementCsv, statementRows: statementRows,
+    csvDelimiter: csvDelimiter, splitCsvLine: splitCsvLine,
+    fmtNum: fmtNum, unitLabel: unitLabel, normLabel: normLabel, num: num, div: div, pct: pct
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FinEngine = api;
@@ -5163,6 +5257,11 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       '<div class="verdict"><div class="k">Модели банкротства</div><div class="v" style="color:var(--' + (rs.bad > 3 ? 'red' : 'green') + ')">' +
       (rs.full.length ? rs.bad + ' из ' + rs.full.length + ' за риск' : 'нет данных') + (rs.skipped ? ' · ' + rs.skipped + ' без данных' : '') + '</div></div>' +
       '<div class="verdict"><div class="k">Отклонений от норм</div><div class="v">' + a.rows.filter(r => r.status === 'bad').length + ' критических · ' + a.rows.filter(r => r.status === 'warn').length + ' пограничных</div></div>' +
+      // Балл нормируется на сумму весов фактически оценённых групп.
+      '<div class="verdict"><div class="k">База рейтинга</div><div class="v"' +
+      (a.ratingProvisional ? ' style="color:var(--amber)"' : '') +
+      (a.ratingDroppedGroups.length ? ' title="Не оценены группы: ' + h(a.ratingDroppedGroups.join(', ')) + '"' : '') + '>' +
+      Math.round(a.weightCoverage * 100) + ' % весов' + (a.ratingProvisional ? ' · предварительный' : '') + '</div></div>' +
       '</div></div></div></section>' +
 
       '<div class="kpi-row">' + kpis.map((k, i) => kpi(Object.assign({ i: i }, k))).join('') + '</div>' +
@@ -5694,7 +5793,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   function mgmtNoteText(a, k) {
     const lines = [];
     lines.push('ФинСпектр · управленческая записка');
-    lines.push(a.company.name + ' · ' + a.last.year + ' · рейтинг ' + a.ratingScore + ' / 100 (' + a.rating.label + ')');
+    lines.push(a.company.name + ' · ' + a.last.year + ' · рейтинг ' + a.ratingScore + ' / 100 (' + a.rating.label + ')' +
+      (a.ratingProvisional ? ' · предварительный, на ' + Math.round(a.weightCoverage * 100) + ' % весов' : ''));
     lines.push('');
     lines.push('KPI: в цели ' + k.counts.good + ' из ' + k.rows.length + ', пограничных ' + k.counts.warn + ', вне цели ' + k.counts.bad + ' (KPI-скор ' + k.score + ' / 100).');
     k.rows.filter(r => r.status !== 'good').slice(0, 5).forEach(function (r) {
@@ -6147,7 +6247,15 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   const modelFmt = m => m.partial ? '—' : fmt(m.value, m.unit === '%' ? 1 : 3);
   // Вопрос о модели: формула, итог, зона и вклад каждого фактора — ровно то,
   // что видно на карточке, плюс вопрос о смысле результата.
+  // Вопрос повторяет карточку: у неполной модели нет ни значения, ни зоны,
+  // поэтому спрашиваем не о вкладе факторов, а о недостающих строках.
   function riskAsk(a, m) {
+    if (m.partial) {
+      return m.name + ' — ' + a.company.name + ', ' + a.last.year + ' год: не рассчитана, не заполнено — ' + missText(m.missing || []) + '.\n' +
+        'Формула: ' + m.formula + '.\n' +
+        'Пустая ячейка — не ноль, поэтому модель не показывает ни значения, ни зоны и не голосует за интегральный рейтинг.\n' +
+        'Какие строки нужно заполнить, чтобы модель заработала, и как читать её результат, когда данные появятся?';
+    }
     const terms = m.terms ? 'Факторы: ' + m.terms.map(t => t.label + ' × ' + fmt(t.w, 3) + ' × ' + fmt(t.x, 3) + ' = ' + fmt(t.c, 3)).join('; ') + '.' : '';
     const items = m.items ? 'Компоненты: ' + m.items.map(t => t.name + ' ' + (t.v === null ? '—' : fmt(t.v, 2)) +
       ' (эталон ' + (t.dir === 'high' ? '≥' : '≤') + ' ' + t.good + ')').join('; ') + '.' : '';
@@ -6204,11 +6312,16 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       '<div style="display:flex;gap:14px;align-items:center;margin-bottom:12px">' +
       '<div style="font:700 40px/1 var(--mono);color:var(--' + a.rating.color + ')">' + a.ratingScore + '</div>' +
       '<div><div style="font-weight:650">' + h(a.rating.label) + ' · ' + h(a.rating.code) + '</div><div style="color:var(--muted);font-size:12px">' +
-      h(dn.partial ? 'класс ДН не определён: нет данных' : dn.name + ' · ' + dn.points + ' баллов') + '</div></div></div>' +
+      h(dn.partial ? 'класс ДН не определён: нет данных' : dn.name + ' · ' + dn.points + ' баллов') + '</div>' +
+      '<div style="color:var(--' + (a.ratingProvisional ? 'amber' : 'muted') + ');font-size:12px">база: ' + Math.round(a.weightCoverage * 100) + ' % весов' +
+      (a.ratingProvisional ? ' · класс предварительный' : '') + '</div></div></div>' +
       [0, 1, 2].map(z => '<div style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><span style="color:var(--' + zoneColor[z] + ')">' + zoneName[z] + '</span><b style="font-family:var(--mono)">' + votes[z] + '</b></div>' +
         '<div class="meter" style="--gc:var(--' + zoneColor[z] + ')"><i style="width:' + (votes[z] / (full.length || 1) * 100) + '%"></i></div></div>').join('') +
       '<div class="hint-box" style="margin-top:12px">Интегральный балл = 80 % нормированных коэффициентов (веса настраиваются) + 20 % голосов моделей банкротства. Отрицательные чистые активы ограничивают балл 22 пунктами, убыток отчётного года — 48.' +
-      (rs.skipped ? ' ' + rs.skipped + ' моделей' + (dn.partial ? ' и класс ДН' : '') + ' не голосуют: не заполнены строки.' : (dn.partial ? ' Класс ДН не голосует: не заполнены строки.' : '')) + '</div>' +
+      (rs.skipped ? ' ' + rs.skipped + ' моделей' + (dn.partial ? ' и класс ДН' : '') + ' не голосуют: не заполнены строки.' : (dn.partial ? ' Класс ДН не голосует: не заполнены строки.' : '')) +
+      (a.ratingProvisional
+        ? ' Класс предварительный: балл посчитан на ' + Math.round(a.weightCoverage * 100) + ' % весов, не оценены группы ' + h(a.ratingDroppedGroups.join(', ')) + '.'
+        : ' Балл посчитан на ' + Math.round(a.weightCoverage * 100) + ' % весов групп.') + '</div>' +
       '</div></div>' +
       '<div class="card"><div class="card-head"><div><h3>' + L.icon('trend', 15, 'var(--cyan)') + 'Динамика оценок по годам</h3><div class="sub">выберите модели для сравнения</div></div></div>' +
       '<div class="card-body"><div class="chips" style="margin:0 0 10px">' +
@@ -6237,6 +6350,9 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
     B.push({
       type: 'callout', tone: a.rating.zone === 2 ? 'good' : a.rating.zone === 1 ? 'warn' : 'bad',
       text: 'Интегральная оценка финансового состояния — ' + a.ratingScore + ' из 100 (' + a.rating.label + ', условный рейтинг ' + a.rating.code + '). ' +
+        (a.ratingProvisional
+          ? 'Класс предварительный: балл посчитан на ' + Math.round(a.weightCoverage * 100) + ' % весов, не оценены группы ' + a.ratingDroppedGroups.join(', ') + '. '
+          : 'Балл посчитан на ' + Math.round(a.weightCoverage * 100) + ' % весов групп. ') +
         (a.donor.partial ? 'Класс платёжеспособности не определён: не заполнены строки.' : a.donor.name + '.') +
         ' По ' + rs.bad + ' из ' + rs.full.length + ' моделей с полными данными вероятность банкротства высокая.' +
         (rs.skipped ? ' ' + rs.skipped + ' моделей не оценены и не голосуют за рейтинг.' : '') +
@@ -6512,7 +6628,8 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       'Показатели в ' + L.unitName('thous', units()) + ': ' + a.ctxs.map(x =>
         x.year + ' — выручка ' + money(x.sales) + ', чистая прибыль ' + money(x.np) +
         ', активы ' + money(x.A) + ', собственный капитал ' + money(x.E)).join('; ') + '.',
-      'Интегральный рейтинг: ' + a.ratingScore + ' из 100 (' + a.rating.label + ').',
+      'Интегральный рейтинг: ' + a.ratingScore + ' из 100 (' + a.rating.label + '), база — ' + Math.round(a.weightCoverage * 100) + ' % весов групп' +
+        (a.ratingProvisional ? '; класс предварительный, не оценены: ' + a.ratingDroppedGroups.join(', ') : '') + '.',
       'Полнота отчётности за ' + a.last.year + ': заполнено ' + a.completeness.filled + ' из ' + a.completeness.total + ' вводимых строк' +
         (a.completeness.assumed.length
           ? '; не заполнено и принято за ноль: ' + a.completeness.missingLabels.slice(0, 8).join('; ') +
@@ -6520,7 +6637,11 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
           : '; пропусков нет') + '.',
       (a.completeness.partial
         ? 'Без оценки из-за пропусков: ' + a.completeness.partial + ' коэффициентов. Их значения не называй и напоминай, что данные неполные.'
-        : 'Все коэффициенты рассчитаны на заполненных строках.')
+        : 'Все коэффициенты рассчитаны на заполненных строках.'),
+      (a.models.some(m => m.partial)
+        ? 'Модели без полных данных: ' + a.models.filter(m => m.partial).map(m => m.name).join('; ') +
+          '. Их значения и зоны не называй, вместо этого перечисли незаполненные строки.'
+        : 'Все модели банкротства рассчитаны.')
     ].join('\n');
   }
   function asSystem() {
@@ -6894,70 +7015,22 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
       toast('Импортировано строк: ' + res.count + ' → ' + (created ? 'создан год ' : 'год ') + y.year + ' (' + fname + ')', 'good', { label: 'Отменить', fn: undo });
     });
   }
-  // Разбор CSV с учётом кавычек: подписи шаблона содержат запятые («численность, чел.»),
-  // поэтому резать строку по любому из разделителей нельзя — колонки съезжают.
-  function csvDelimiter(line) {
-    const counts = { ';': 0, ',': 0, '\t': 0 };
-    let q = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '"') { q = !q; continue; }
-      if (!q && counts[ch] !== undefined) counts[ch]++;
-    }
-    // при равенстве приоритет у «;», затем у табуляции, затем у запятой
-    return [';', '\t', ','].reduce((best, d) => counts[d] > counts[best] ? d : best);
-  }
-  function splitCsvLine(line, delim) {
-    const out = [];
-    let cur = '', q = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (q) {
-        if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; }
-        else cur += ch;
-      } else if (ch === '"') q = true;
-      else if (ch === delim) { out.push(cur); cur = ''; }
-      else cur += ch;
-    }
-    out.push(cur);
-    return out;
-  }
   // Общий приём таблицы отчётности для CSV и XLSX: строка 1 — заголовок, колонка 1 — код
-  // строки (1150, x_amort…), колонки с годами — значения.
+  // строки (1150, x_amort…), колонки с годами — значения. Разбор и запись — в движке:
+  // выгрузка и обратная загрузка проверяются одними и теми же функциями.
   function applyStatement(head, rows, tag, opts) {
     opts = opts || {};
     const c = active(); if (!c) { toast('Сначала создайте компанию', 'bad'); return 0; }
-    const yearCols = head.map((v, i) => ({ y: parseInt(v, 10), i: i })).filter(o => /^\d{4}$/.test(String(o.y)));
-    if (!yearCols.length) throw new Error('В заголовке не найдены колонки с годами (например 2023;2024)');
     if (!opts.skipSnapshot) snapshot(tag);
-    let count = 0;
-    rows.forEach(function (cells) {
-      const code = (cells[0] || '').trim();
-      const isExtra = code.slice(0, 2) === 'x_';           // x_amort, x_headcount…
-      const key = isExtra ? code.slice(2) : code;
-      const knownExtra = isExtra && E.EXTRAS.some(x => x.key === key);
-      if (!knownExtra && !(E.LINE_BY_CODE[key] && E.LINE_BY_CODE[key].input)) return;
-      yearCols.forEach(function (yc) {
-        let y = c.years.find(v => v.year === yc.y);
-        if (!y) { y = { year: yc.y, data: {}, extra: {} }; c.years.push(y); c.years.sort((a, b) => a.year - b.year); }
-        const raw = String(cells[yc.i] === undefined ? '' : cells[yc.i]).replace(/\s/g, '').replace(',', '.');
-        const val = parseFloat(raw);
-        if (raw === '' || !isFinite(val)) return;
-        if (isExtra) y.extra[key] = val; else y.data[key] = val;
-        count++;
-      });
-    });
+    const count = E.statementRows(c, head, rows);
     S.yearIdx = c.years.length - 1; REV++; save(); render();
     if (!opts.silent) toast('Импортировано значений: ' + count, 'good', { label: 'Отменить', fn: undo });
     return count;
   }
   function importCsv() {
     pickFile('.csv,.txt', function (buf) {
-      const lines = L.decodeText(buf).replace(/^\ufeff/, '').split(/\r?\n/).filter(Boolean);
-      if (!lines.length) throw new Error('Файл пуст');
-      const delim = csvDelimiter(lines[0]);
-      const head = splitCsvLine(lines[0], delim).map(s => s.trim());
-      applyStatement(head, lines.slice(1).map(ln => splitCsvLine(ln, delim)), 'импорт CSV');
+      const t = E.readStatementCsv(L.decodeText(buf));
+      applyStatement(t.head, t.rows, 'импорт CSV');
     });
   }
   // «ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "КЛЕРК. РУ"» → «Клерк. Ру»
@@ -7064,11 +7137,7 @@ input[type="range"]::-moz-range-thumb { width: 13px; height: 13px; border-radius
   }
   function exportStmtCsv() {
     const c = active(); if (!c) return;
-    const years = c.years.map(y => y.year);
-    const rows = [['Код', 'Показатель'].concat(years).join(';')];
-    E.ALL_LINES.filter(l => l.input).forEach(l => rows.push([l.code, '"' + l.label + '"'].concat(c.years.map(y => y.data[l.code] || 0)).join(';')));
-    E.EXTRAS.forEach(x => rows.push(['x_' + x.key, '"' + x.label + '"'].concat(c.years.map(y => (y.extra || {})[x.key] || 0)).join(';')));
-    L.download(new Blob(['\ufeff' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }), 'finspectr-shablon-' + c.inn + '.csv');
+    L.download(new Blob(['\ufeff' + E.statementCsv(c)], { type: 'text/csv;charset=utf-8' }), 'finspectr-shablon-' + c.inn + '.csv');
     toast('Шаблон CSV выгружен — заполните и импортируйте обратно', 'good');
   }
   function exportCsv() {

@@ -71,19 +71,21 @@ npm run installer    # dist/installer.exe
 ```bash
 npm run build        # собрать index.html из src/
 npm run build:check  # проверить, что index.html совпадает с src/ (код выхода 1 при расхождении)
-npm test             # 113 unit-тестов на node:test
+npm test             # 121 unit-тест на node:test
 npm run installer    # установщик dist/installer.exe
 ```
 
 Правило: `index.html` не редактируется руками — он целиком собирается из `src/`.
-Исходники в `src/` хранятся с переводами строк LF.
+Исходники в `src/` хранятся с переводами строк LF. В `.gitattributes` стоит
+`* text=auto eol=lf`, поэтому checkout пишет LF и на Windows — рабочие файлы
+не выглядят изменёнными из-за CRLF.
 
 ## Структура
 
 ```
 src/            исходники: shell.html, styles.css и 13 модулей
 scripts/        build.mjs — сборка бандла, build-installer.mjs и make-icon.mjs — установщик
-test/           113 unit-тестов и золотые фикстуры
+test/           121 unit-тест и золотые фикстуры
 qa.mjs          131 проверка в реальном браузере + скриншоты в shots/
 testdata/       примеры .xlsx для импорта
 docs/           документация
