@@ -1,2 +1,4 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# Auto detect text files, normalize to LF in the repository and in the working tree.
+# eol=lf keeps checkout from writing CRLF, so files don't look modified right
+# after a clone on Windows (core.autocrlf=true is then ignored for these paths).
+* text=auto eol=lf
