@@ -2366,70 +2366,22 @@
       toast('Импортировано строк: ' + res.count + ' → ' + (created ? 'создан год ' : 'год ') + y.year + ' (' + fname + ')', 'good', { label: 'Отменить', fn: undo });
     });
   }
-  // Разбор CSV с учётом кавычек: подписи шаблона содержат запятые («численность, чел.»),
-  // поэтому резать строку по любому из разделителей нельзя — колонки съезжают.
-  function csvDelimiter(line) {
-    const counts = { ';': 0, ',': 0, '\t': 0 };
-    let q = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (ch === '"') { q = !q; continue; }
-      if (!q && counts[ch] !== undefined) counts[ch]++;
-    }
-    // при равенстве приоритет у «;», затем у табуляции, затем у запятой
-    return [';', '\t', ','].reduce((best, d) => counts[d] > counts[best] ? d : best);
-  }
-  function splitCsvLine(line, delim) {
-    const out = [];
-    let cur = '', q = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (q) {
-        if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; }
-        else cur += ch;
-      } else if (ch === '"') q = true;
-      else if (ch === delim) { out.push(cur); cur = ''; }
-      else cur += ch;
-    }
-    out.push(cur);
-    return out;
-  }
   // Общий приём таблицы отчётности для CSV и XLSX: строка 1 — заголовок, колонка 1 — код
-  // строки (1150, x_amort…), колонки с годами — значения.
+  // строки (1150, x_amort…), колонки с годами — значения. Разбор и запись — в движке:
+  // выгрузка и обратная загрузка проверяются одними и теми же функциями.
   function applyStatement(head, rows, tag, opts) {
     opts = opts || {};
     const c = active(); if (!c) { toast('Сначала создайте компанию', 'bad'); return 0; }
-    const yearCols = head.map((v, i) => ({ y: parseInt(v, 10), i: i })).filter(o => /^\d{4}$/.test(String(o.y)));
-    if (!yearCols.length) throw new Error('В заголовке не найдены колонки с годами (например 2023;2024)');
     if (!opts.skipSnapshot) snapshot(tag);
-    let count = 0;
-    rows.forEach(function (cells) {
-      const code = (cells[0] || '').trim();
-      const isExtra = code.slice(0, 2) === 'x_';           // x_amort, x_headcount…
-      const key = isExtra ? code.slice(2) : code;
-      const knownExtra = isExtra && E.EXTRAS.some(x => x.key === key);
-      if (!knownExtra && !(E.LINE_BY_CODE[key] && E.LINE_BY_CODE[key].input)) return;
-      yearCols.forEach(function (yc) {
-        let y = c.years.find(v => v.year === yc.y);
-        if (!y) { y = { year: yc.y, data: {}, extra: {} }; c.years.push(y); c.years.sort((a, b) => a.year - b.year); }
-        const raw = String(cells[yc.i] === undefined ? '' : cells[yc.i]).replace(/\s/g, '').replace(',', '.');
-        const val = parseFloat(raw);
-        if (raw === '' || !isFinite(val)) return;
-        if (isExtra) y.extra[key] = val; else y.data[key] = val;
-        count++;
-      });
-    });
+    const count = E.statementRows(c, head, rows);
     S.yearIdx = c.years.length - 1; REV++; save(); render();
     if (!opts.silent) toast('Импортировано значений: ' + count, 'good', { label: 'Отменить', fn: undo });
     return count;
   }
   function importCsv() {
     pickFile('.csv,.txt', function (buf) {
-      const lines = L.decodeText(buf).replace(/^\ufeff/, '').split(/\r?\n/).filter(Boolean);
-      if (!lines.length) throw new Error('Файл пуст');
-      const delim = csvDelimiter(lines[0]);
-      const head = splitCsvLine(lines[0], delim).map(s => s.trim());
-      applyStatement(head, lines.slice(1).map(ln => splitCsvLine(ln, delim)), 'импорт CSV');
+      const t = E.readStatementCsv(L.decodeText(buf));
+      applyStatement(t.head, t.rows, 'импорт CSV');
     });
   }
   // «ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "КЛЕРК. РУ"» → «Клерк. Ру»
@@ -2536,11 +2488,7 @@
   }
   function exportStmtCsv() {
     const c = active(); if (!c) return;
-    const years = c.years.map(y => y.year);
-    const rows = [['Код', 'Показатель'].concat(years).join(';')];
-    E.ALL_LINES.filter(l => l.input).forEach(l => rows.push([l.code, '"' + l.label + '"'].concat(c.years.map(y => y.data[l.code] || 0)).join(';')));
-    E.EXTRAS.forEach(x => rows.push(['x_' + x.key, '"' + x.label + '"'].concat(c.years.map(y => (y.extra || {})[x.key] || 0)).join(';')));
-    L.download(new Blob(['\ufeff' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }), 'finspectr-shablon-' + c.inn + '.csv');
+    L.download(new Blob(['\ufeff' + E.statementCsv(c)], { type: 'text/csv;charset=utf-8' }), 'finspectr-shablon-' + c.inn + '.csv');
     toast('Шаблон CSV выгружен — заполните и импортируйте обратно', 'good');
   }
   function exportCsv() {

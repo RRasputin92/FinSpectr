@@ -760,6 +760,80 @@
   }
   function sanitizeCompanies(list) { return sanitizeCompaniesReport(list).companies; }
 
+  /* -------------------------------------------------- обмен отчётностью CSV */
+  // Пустая ячейка выгружается пустой: при обратной загрузке она остаётся
+  // пропуском, а не становится явным нулём (правило «пустая ячейка ≠ ноль»).
+  function csvNumber(v) { return (typeof v === 'number' && isFinite(v)) ? String(v) : ''; }
+  function statementCsv(company) {
+    const years = company.years.map(y => y.year);
+    const rows = [['Код', 'Показатель'].concat(years).join(';')];
+    ALL_LINES.filter(l => l.input).forEach(function (l) {
+      rows.push([l.code, '"' + l.label + '"'].concat(company.years.map(y => csvNumber(y.data[l.code]))).join(';'));
+    });
+    EXTRAS.forEach(function (x) {
+      rows.push(['x_' + x.key, '"' + x.label + '"'].concat(company.years.map(y => csvNumber((y.extra || {})[x.key]))).join(';'));
+    });
+    return rows.join('\r\n');
+  }
+  // Разбор с учётом кавычек: подписи шаблона содержат запятые («численность, чел.»),
+  // поэтому резать строку по любому из разделителей нельзя — колонки съезжают.
+  function csvDelimiter(line) {
+    const counts = { ';': 0, ',': 0, '\t': 0 };
+    let q = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') { q = !q; continue; }
+      if (!q && counts[ch] !== undefined) counts[ch]++;
+    }
+    // при равенстве приоритет у «;», затем у табуляции, затем у запятой
+    return [';', '\t', ','].reduce((best, d) => counts[d] > counts[best] ? d : best);
+  }
+  function splitCsvLine(line, delim) {
+    const out = [];
+    let cur = '', q = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (q) {
+        if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; }
+        else cur += ch;
+      } else if (ch === '"') q = true;
+      else if (ch === delim) { out.push(cur); cur = ''; }
+      else cur += ch;
+    }
+    out.push(cur);
+    return out;
+  }
+  function readStatementCsv(text) {
+    const lines = String(text).replace(/^\ufeff/, '').split(/\r?\n/).filter(Boolean);
+    if (!lines.length) throw new Error('Файл пуст');
+    const delim = csvDelimiter(lines[0]);
+    return { head: splitCsvLine(lines[0], delim).map(s => s.trim()), rows: lines.slice(1).map(ln => splitCsvLine(ln, delim)) };
+  }
+  // Запись таблицы отчётности в компанию: строка 1 — заголовок с годами, колонка 1 —
+  // код строки (1150, x_amort…). Пустые и нечисловые ячейки пропускаются.
+  function statementRows(company, head, rows) {
+    const yearCols = head.map((v, i) => ({ y: parseInt(v, 10), i: i })).filter(o => /^\d{4}$/.test(String(o.y)));
+    if (!yearCols.length) throw new Error('В заголовке не найдены колонки с годами (например 2023;2024)');
+    let count = 0;
+    rows.forEach(function (cells) {
+      const code = String(cells[0] || '').trim();
+      const isExtra = code.slice(0, 2) === 'x_';           // x_amort, x_headcount…
+      const key = isExtra ? code.slice(2) : code;
+      const knownExtra = isExtra && EXTRAS.some(x => x.key === key);
+      if (!knownExtra && !(LINE_BY_CODE[key] && LINE_BY_CODE[key].input)) return;
+      yearCols.forEach(function (yc) {
+        let y = company.years.find(v => v.year === yc.y);
+        if (!y) { y = { year: yc.y, data: {}, extra: {} }; company.years.push(y); company.years.sort((a, b) => a.year - b.year); }
+        const raw = String(cells[yc.i] === undefined ? '' : cells[yc.i]).replace(/\s/g, '').replace(',', '.');
+        const val = parseFloat(raw);
+        if (raw === '' || !isFinite(val)) return;
+        if (isExtra) y.extra[key] = val; else y.data[key] = val;
+        count++;
+      });
+    });
+    return count;
+  }
+
   /* --------------------------------------------------------------- экспорт */
   function csvOf(analysis, params) {
     const dec = params.decimals;
@@ -801,7 +875,9 @@
     sanitizeYears: sanitizeYears, sanitizeCompany: sanitizeCompany, sanitizeCompanies: sanitizeCompanies,
     sanitizeCompaniesReport: sanitizeCompaniesReport,
     completeness: COMP, COMPLETENESS: COMP,
-    csvOf: csvOf, fmtNum: fmtNum, unitLabel: unitLabel, normLabel: normLabel, num: num, div: div, pct: pct
+    csvOf: csvOf, statementCsv: statementCsv, readStatementCsv: readStatementCsv, statementRows: statementRows,
+    csvDelimiter: csvDelimiter, splitCsvLine: splitCsvLine,
+    fmtNum: fmtNum, unitLabel: unitLabel, normLabel: normLabel, num: num, div: div, pct: pct
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FinEngine = api;
