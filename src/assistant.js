@@ -91,6 +91,51 @@
     return cacheFresh(cache, at, ttl) ? cache.items.slice() : null;
   }
 
+  /* -------------------------------------- контекст и правила для модели */
+  /* Контекст собирается чистыми функциями: на входе готовые анализы, на
+     выходе строки промпта. Ни DOM, ни состояния интерфейса здесь нет —
+     поэтому и строки можно проверять тестами без браузера. */
+  const CONTEXT_LIMIT = 12;
+
+  /* Правила сравнения идут с каждым запросом, а не только в вопросе о паре. */
+  const COMPARE_RULES = [
+    'Баллы сравнивай напрямую только при полной базе у обеих компаний (класс итоговый): тогда корректна и разница. ' +
+      'В любом сравнении называй базу и диапазон.',
+    'Предварительный балл — точка внутри диапазона: если диапазоны пересекаются, порядок не определён. ' +
+      'Не ранжируй, не ставь балл в топ и не называй компанию лучше.',
+    'Если диапазоны не пересекаются, порядок устойчив и при неполной базе: верхняя граница одной ниже нижней другой — ' +
+      'говори об этом со ссылкой на границы.',
+    'Что можно сравнить вместо балла: коэффициенты, посчитанные у обеих, модели с полными данными и динамику; ' +
+      'отмечай, что осталось без оценки.'
+  ];
+
+  /* Одна компания для контекста и сравнения: балл без базы и диапазона не
+     значит ничего, поэтому они всегда рядом. point — диапазон нужен и у
+     полной базы (точка 90–90), иначе сравнение теряет границу. */
+  function ratingFacts(a) {
+    const E = root.FinEngine;
+    const band = E.bandText(a.ratingBand, { prefix: true, point: true });
+    return a.ratingScore + ' / 100 (' + a.rating.code + '); база ' + E.basePct(a) +
+      (a.ratingProvisional ? '; класс предварительный' : '; класс итоговый') + (band ? '; ' + band : '');
+  }
+
+  /* Портфель: ассистент видит компании в порядке рабочего списка, но
+     сравнивать их можно только с базой и диапазоном. analyses — готовые
+     результаты analyze(), activeId — только для пометки активной строки. */
+  function portfolioContext(analyses, opts) {
+    const o = opts || {};
+    const list = Array.isArray(analyses) ? analyses : [];
+    if (!list.length) return 'Портфель пуст.';
+    const limit = isFinite(o.limit) && o.limit > 0 ? Math.floor(o.limit) : CONTEXT_LIMIT;
+    const shown = list.slice(0, limit);
+    const lines = ['Портфель: ' + list.length + ' компаний, порядок — как в рабочем списке, не рейтинг; у каждой — последний заполненный год.'];
+    shown.forEach(function (a) {
+      lines.push('— ' + a.company.name + (a.company.id === o.activeId ? ' [активная]' : '') + ': ' + ratingFacts(a));
+    });
+    if (list.length > shown.length) lines.push('…и ещё ' + (list.length - shown.length) + ' компаний.');
+    return lines.join('\n');
+  }
+
   root.FinAssistant = {
     CACHE_TTL: CACHE_TTL,
     PROVIDERS: PROVIDERS,
@@ -98,6 +143,10 @@
     parseModels: parseModels,
     loadModels: loadModels,
     cacheFresh: cacheFresh,
-    cacheItems: cacheItems
+    cacheItems: cacheItems,
+    CONTEXT_LIMIT: CONTEXT_LIMIT,
+    COMPARE_RULES: COMPARE_RULES,
+    ratingFacts: ratingFacts,
+    portfolioContext: portfolioContext
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

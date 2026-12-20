@@ -587,16 +587,29 @@ ok('Ассистент: до подключения видна настройк�
 // Локальный сервер модели подменяем заглушкой: QA не требует запущенного Ollama.
 await page.evaluate(() => {
   window.__tags = 0;
-  window.fetch = function (url) {
+  window.fetch = function (url, opts) {
     const u = String(url);
     if (u.indexOf('/api/tags') >= 0) {
       window.__tags++;
       return Promise.resolve(new Response(JSON.stringify({ models: [{ name: 'qa-model:latest' }, { name: 'qa-small:1b' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     }
     if (u.indexOf('/api/chat') >= 0) {
-      const body = '{"message":{"content":"Привет"},"done":false}\n' +
-        '{"message":{"content":", мир"},"done":false}\n' +
-        '{"message":{"content":"!"},"done":true}\n';
+      // Запрос сохраняем: QA проверяет, что в системный промпт попали портфель и правила.
+      let req = null;
+      try { req = JSON.parse((opts && opts.body) || '{}'); } catch (e) { req = null; }
+      window.__chatReq = req;
+      const msgs = (req && req.messages) || [];
+      const last = msgs.length ? String(msgs[msgs.length - 1].content || '') : '';
+      // На вопрос о сравнении мок отвечает по существу: заглушка «Привет, мир!»
+      // попала бы на скриншот рядом с баллами и диапазонами.
+      const reply = last.indexOf('Сравни интегральные рейтинги') === 0
+        ? 'Обе компании на полной базе, класс итоговый — баллы можно сравнивать напрямую. ' +
+          'Диапазоны у обеих совпадают с баллами, поэтому разница корректна.'
+        : 'Привет, мир!';
+      const a = Math.ceil(reply.length / 2), b = Math.ceil(reply.length * 3 / 4);
+      const part = s => JSON.stringify({ message: { content: s }, done: false });
+      const body = [reply.slice(0, a), reply.slice(a, b), reply.slice(b)]
+        .filter(Boolean).map(part).join('\n') + '\n' + JSON.stringify({ done: true }) + '\n';
       return Promise.resolve(new Response(body, { status: 200 }));
     }
     return Promise.reject(new TypeError('Failed to fetch'));
@@ -751,6 +764,297 @@ await sleep(300);
 await page.evaluate(() => { const nav = document.querySelector('[data-act="view"][data-view="assistant"]'); if (nav) nav.click(); });
 await sleep(400);
 
+/* ------------------- 23a. неполная база рейтинга: компания без выручки */
+// Без строки 2110 не считается ни один показатель рентабельности: группа
+// с весом 25 выпадает из балла, база — 75 % весов, класс предварительный.
+// Демо-компания «АгроНива» в предыдущих проверках не менялась.
+// Сценарий из предыдущего блока вернём к факту: база рейтинга должна считаться
+// на фактических данных, а не на случайном стрессе.
+await page.evaluate(async () => {
+  document.querySelector('[data-act="view"][data-view="management"]').click();
+  await new Promise(r => setTimeout(r, 400));
+  const reset = document.querySelector('[data-act="mg-sc-reset"]');
+  if (reset) reset.click();
+  await new Promise(r => setTimeout(r, 450));
+});
+// Компанию после проверки возвращаем прежнюю: дальше в QA идёт импорт в неё.
+const prevCo = await page.evaluate(() => {
+  const card = document.querySelector('.co-card.active');
+  return card ? card.dataset.id : null;
+});
+await page.evaluate(async () => {
+  const s = document.querySelector('#sideSearch');
+  if (s) { s.value = 'АгроНива'; s.dispatchEvent(new Event('input', { bubbles: true })); }
+  await new Promise(r => setTimeout(r, 350));
+});
+await page.click('.co-card');
+await sleep(500);
+await page.evaluate(async () => {
+  document.querySelector('[data-act="view"][data-view="dashboard"]').click();
+  await new Promise(r => setTimeout(r, 450));
+});
+const baseCard = async () => page.evaluate(() => {
+  const v = Array.from(document.querySelectorAll('.verdict')).find(x => (x.querySelector('.k') || {}).textContent === 'База рейтинга');
+  const val = v && v.querySelector('.v');
+  return val ? { text: val.textContent.replace(/\s+/g, ' ').trim(), title: val.title || '' } : null;
+});
+const baseFull = await baseCard();
+ok('База рейтинга: до правки база полная и без пометки',
+  baseFull && /100 % весов/.test(baseFull.text) && !/предварительный/.test(baseFull.text), baseFull && baseFull.text);
+const bandTile = () => page.evaluate(() => {
+  const v = Array.from(document.querySelectorAll('.verdict')).find(x => (x.querySelector('.k') || {}).textContent === 'Диапазон балла');
+  return v ? ((v.querySelector('.v') || {}).textContent || '').trim() : null;
+});
+ok('База рейтинга: на полной базе диапазона балла нет', (await bandTile()) === null, String(await bandTile()));
+
+// Убираем выручку последнего года через ту же ячейку, что и пользователь.
+const revenue = await page.evaluate(async () => {
+  document.querySelector('[data-act="view"][data-view="statements"]').click();
+  await new Promise(r => setTimeout(r, 350));
+  document.querySelector('.stmt-nav .stmt-item[data-s="p2"]').click();
+  await new Promise(r => setTimeout(r, 300));
+  const inputs = Array.from(document.querySelectorAll('input.cell[data-code="2110"]'));
+  return inputs.length ? inputs[inputs.length - 1].value : null;
+});
+ok('Отчётность: выручка последнего года была заполнена', revenue !== null && revenue !== '', revenue || 'нет ячейки');
+await page.evaluate(() => {
+  const inputs = Array.from(document.querySelectorAll('input.cell[data-code="2110"]'));
+  const last = inputs[inputs.length - 1];
+  last.focus();
+  last.value = '';
+  last.dispatchEvent(new Event('input', { bubbles: true }));
+  last.dispatchEvent(new Event('change', { bubbles: true }));
+  last.blur();
+});
+await sleep(500);
+
+await page.evaluate(async () => {
+  document.querySelector('[data-act="view"][data-view="dashboard"]').click();
+  await new Promise(r => setTimeout(r, 400));
+});
+const basePartial = await baseCard();
+ok('База рейтинга: карточка показывает долю коэффициентов и пометку',
+  basePartial && /предварительный/.test(basePartial.text) && /% коэффициентов/.test(basePartial.text), basePartial && basePartial.text);
+ok('База рейтинга: подсказка называет выпавшую группу',
+  basePartial && /не оценены/.test(basePartial.title) && /Рентабельность и отдача/.test(basePartial.title), basePartial && basePartial.title);
+const bandPartial = await bandTile();
+ok('База рейтинга: на неполной базе виден диапазон балла',
+  !!bandPartial && /^\d+–\d+$/.test(bandPartial), bandPartial);
+
+await page.evaluate(async () => {
+  document.querySelector('[data-act="view"][data-view="risk"]').click();
+  await new Promise(r => setTimeout(r, 450));
+});
+const verdict = await page.evaluate(() => {
+  const el = Array.from(document.querySelectorAll('#work div')).find(e => e.children.length === 0 && /база: .*класс предварительный/.test(e.textContent));
+  return el ? { text: el.textContent.replace(/\s+/g, ' ').trim(), style: el.getAttribute('style') || '', color: getComputedStyle(el).color } : null;
+});
+ok('Сводный вердикт: пометка предварительного класса выделена янтарным',
+  !!verdict && /var\(--amber\)/.test(verdict.style), verdict && verdict.text);
+const bandVerdict = await page.evaluate(() => {
+  const el = Array.from(document.querySelectorAll('#work div')).find(e => e.children.length === 0 && /^диапазон \d+–\d+$/.test(e.textContent.trim()));
+  return el ? el.textContent.trim() : null;
+});
+ok('Сводный вердикт: диапазон балла стоит рядом с базой', !!bandVerdict, bandVerdict);
+
+await page.evaluate(async () => {
+  document.querySelector('[data-act="view"][data-view="report"]').click();
+  await new Promise(r => setTimeout(r, 650));
+});
+const paper = await page.evaluate(() => ({
+  head: (document.querySelector('#paper .doc-head') || {}).innerText || '',
+  // Первая врезка на «бумаге» — резюме: в ней не должно быть перечня групп.
+  resume: (document.querySelector('#paper .p-callout') || {}).innerText || '',
+  text: (document.querySelector('#paper') || {}).innerText || ''
+}));
+ok('Отчёт: на титуле балл с пометкой предварительного класса',
+  /Интегральный рейтинг: \d+ \/ 100/.test(paper.head) && /класс предварительный/.test(paper.head),
+  paper.head.split('\n').slice(-2).join(' | '));
+ok('Отчёт: на титуле рядом с баллом — диапазон', /диапазон \d+–\d+/.test(paper.head),
+  (paper.head.match(/диапазон \d+–\d+/) || [])[0] || 'нет');
+ok('Отчёт: раздел называет диапазон балла и запрет сравнения',
+  /Диапазон балла — \d+–\d+/.test(paper.text) && /сравнивать нельзя|вне их/.test(paper.text),
+  (paper.text.match(/Диапазон балла — \d+–\d+/) || [])[0] || 'нет');
+ok('Отчёт: раздел «Полнота и ограничения» объясняет неполную базу',
+  /Полнота и ограничения/.test(paper.text) && /группа выпала из балла/.test(paper.text) &&
+  /Что заполнить/.test(paper.text) && /2110/.test(paper.text),
+  paper.text.length + ' симв.');
+// Резюме ссылается на раздел, а не повторяет его: перечень групп — только там.
+ok('Отчёт: резюме ссылается на раздел, а не дублирует перечень групп',
+  /подробности — в разделе «Полнота и ограничения»/.test(paper.resume) && !/неполные группы/.test(paper.resume),
+  paper.resume.slice(-90).replace(/\n/g, ' '));
+// Один скриншот для документации: титул с пометкой и раздел полноты на «бумаге».
+await page.evaluate(() => {
+  // Отчёт прокручивается в #workRoot; ставим титул ниже закреплённой панели,
+  // чтобы на снимке были и бейдж с пометкой, и начало раздела полноты.
+  const root = document.querySelector('#workRoot');
+  const head = document.querySelector('#paper .doc-head');
+  if (root && head) root.scrollTop += head.getBoundingClientRect().top - root.getBoundingClientRect().top - 160;
+  // Служебные тосты к сценарию к снимку отношения не имеют.
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+});
+await sleep(400);
+await page.screenshot({ path: SHOTS + '19-partial-base.png' });
+
+// «Объяснить» у модели без полных данных: вопрос о строках, а не о зоне.
+await page.evaluate(async () => {
+  document.querySelector('[data-act="view"][data-view="risk"]').click();
+  await new Promise(r => setTimeout(r, 400));
+});
+const partialModel = await page.evaluate(() => {
+  const card = Array.from(document.querySelectorAll('.mcard')).find(c => c.innerText.indexOf('неполные данные') >= 0);
+  const btn = card && card.querySelector('[data-act="risk-explain"]');
+  if (btn) btn.click();
+  return !!btn;
+});
+await sleep(700);
+const partialAsk = await page.evaluate(() => (Array.from(document.querySelectorAll('.as-msg.user .as-text')).pop() || {}).textContent || '');
+ok('Ассистент: «Объяснить» у неполной модели спрашивает о незаполненных строках',
+  partialModel && /не рассчитана/.test(partialAsk) && /не заполнено/.test(partialAsk) && partialAsk.indexOf('зона «') < 0,
+  partialAsk.slice(0, 110).replace(/\n/g, ' | '));
+
+// Возвращаем выручку: следующие проверки и скриншоты — на полных данных.
+await page.evaluate(async value => {
+  document.querySelector('[data-act="view"][data-view="statements"]').click();
+  await new Promise(r => setTimeout(r, 350));
+  document.querySelector('.stmt-nav .stmt-item[data-s="p2"]').click();
+  await new Promise(r => setTimeout(r, 300));
+  const inputs = Array.from(document.querySelectorAll('input.cell[data-code="2110"]'));
+  const last = inputs[inputs.length - 1];
+  last.focus();
+  last.value = value;
+  last.dispatchEvent(new Event('input', { bubbles: true }));
+  last.dispatchEvent(new Event('change', { bubbles: true }));
+  last.blur();
+}, revenue);
+await sleep(500);
+await page.evaluate(async () => {
+  document.querySelector('[data-act="view"][data-view="dashboard"]').click();
+  await new Promise(r => setTimeout(r, 400));
+});
+const baseBack = await baseCard();
+ok('База рейтинга: после возврата выручки пометка снимается',
+  baseBack && /100 % весов/.test(baseBack.text) && !/предварительный/.test(baseBack.text), baseBack && baseBack.text);
+ok('База рейтинга: вместе с пометкой уходит и диапазон', (await bandTile()) === null, String(await bandTile()));
+await page.evaluate(async id => {
+  const all = document.querySelector('.chip[data-filter="all"]');
+  if (all) all.click();
+  const s = document.querySelector('#sideSearch');
+  if (s) { s.value = ''; s.dispatchEvent(new Event('input', { bubbles: true })); }
+  await new Promise(r => setTimeout(r, 350));
+  // Открывает компанию оверлей-кнопка .co-open, клик по самому div ничего не делает.
+  const btn = id && document.querySelector('.co-card[data-id="' + id + '"] .co-open');
+  if (btn) btn.click();
+  await new Promise(r => setTimeout(r, 400));
+}, prevCo);
+const coRestored = await page.evaluate(() => {
+  const card = document.querySelector('.co-card.active');
+  return card ? card.dataset.id : null;
+});
+ok('QA: после проверки возвращена прежняя компания', coRestored === prevCo, coRestored + ' / ' + prevCo);
+
+/* ------------------ 23b. сравнение рейтингов из массовой панели */
+// Две компании → готовый вопрос ассистенту; одно или три → предупреждение
+// без отправки. Вопрос обязан назвать балл, базу и диапазон каждой.
+// Отмечаем компании щелчком по чекбоксу — как пользователь. Возвращаем
+// фактическое число отмеченных: предупреждение проверяется на точном числе.
+const pick = ids => page.evaluate(ids => {
+  const clear = document.querySelector('[data-act="bulk-clear"]');
+  if (clear) clear.click();
+  ids.forEach(id => {
+    const box = document.querySelector('.co-card[data-id="' + id + '"] .co-check');
+    if (box && !box.checked) box.click();
+  });
+  return document.querySelectorAll('.co-check:checked').length;
+}, ids);
+const portfolioIds = await page.evaluate(async () => {
+  const all = document.querySelector('.chip[data-filter="all"]');
+  if (all) all.click();
+  const s = document.querySelector('#sideSearch');
+  if (s) { s.value = ''; s.dispatchEvent(new Event('input', { bubbles: true })); }
+  await new Promise(r => setTimeout(r, 350));
+  return Array.from(document.querySelectorAll('.co-card')).map(c => c.dataset.id);
+});
+ok('Сравнение: в портфеле достаточно компаний для выбора', portfolioIds.length >= 3, portfolioIds.length + ' карточек');
+// Чистим переписку: скриншот сравнения не должен зависеть от прежних вопросов.
+await page.evaluate(async () => {
+  const as = document.querySelector('.nav-tab[data-view="assistant"]'); if (as) as.click();
+  await new Promise(r => setTimeout(r, 250));
+  const clr = document.querySelector('[data-act="as-clear"]'); if (clr) clr.click();
+  const dash = document.querySelector('.nav-tab[data-view="dashboard"]'); if (dash) dash.click();
+  await new Promise(r => setTimeout(r, 300));
+});
+const pickedTwo = await pick(portfolioIds.slice(0, 2));
+ok('Сравнение: при двух выбранных есть кнопка «Сравнить»',
+  pickedTwo === 2 && (await page.$$('[data-act="bulk-compare"]')).length === 1, pickedTwo + ' выбрано');
+await page.click('[data-act="bulk-compare"]');
+await sleep(900);
+const cmpAsk = await page.evaluate(() => ({
+  view: !!document.querySelector('#view-assistant'),
+  last: (Array.from(document.querySelectorAll('.as-msg.user .as-text')).pop() || {}).textContent || ''
+}));
+const cmpLine = n => (cmpAsk.last.split('\n').find(l => l.indexOf(n + '. ') === 0) || '');
+const cmpFacts = /^[12]\. .+ — \d+ \/ 100 \([A-Z]+\); база \d+ % весов(?: · \d+ % коэффициентов)?; класс (итоговый|предварительный); диапазон (\d+–\d+|\d+ \(потолок\))\.$/;
+ok('Сравнение: «Сравнить» отправляет ассистенту вопрос по двум компаниям',
+  cmpAsk.view && /^Сравни интегральные рейтинги двух компаний/.test(cmpAsk.last),
+  cmpAsk.last.slice(0, 72).replace(/\n/g, ' | '));
+ok('Сравнение: в вопросе балл, база и диапазон каждой компании',
+  cmpFacts.test(cmpLine(1)) && cmpFacts.test(cmpLine(2)) &&
+  cmpAsk.last.split('\n').filter(l => /^\d+\. /.test(l)).length === 2,
+  cmpLine(1).slice(0, 120) + ' / ' + cmpLine(2).slice(0, 120));
+const cmpPrompt = await page.evaluate(() => {
+  const req = window.__chatReq || null;
+  const sys = (req && req.messages && req.messages[0] && req.messages[0].content) || '';
+  return {
+    portfolio: /Портфель: \d+ компаний/.test(sys),
+    rules: /Правила сравнения рейтингов/.test(sys),
+    band: /диапазон \d+–\d+/.test(sys)
+  };
+});
+ok('Сравнение: в запрос к модели попадают портфель и правила сравнения',
+  cmpPrompt.portfolio && cmpPrompt.rules && cmpPrompt.band, JSON.stringify(cmpPrompt));
+await page.evaluate(() => {
+  const box = document.querySelector('#asChat');
+  if (box) box.scrollTop = box.scrollHeight;
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+});
+// Ждём, пока мок дочитает ответ: на кадре не должно быть недописанной реплики.
+await sleep(800);
+await page.screenshot({ path: SHOTS + '20-compare-ask.png' });
+
+// Предупреждение не должно добавлять ни одного вопроса: сравниваем число
+// сообщений до и после нажатия в одном и том же виде.
+const compareToast = async ids => {
+  const picked = await pick(ids);
+  const before = await page.$$eval('.as-msg.user', els => els.length);
+  await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+  await page.click('[data-act="bulk-compare"]');
+  await sleep(450);
+  const toast = await page.$$eval('.toast', els =>
+    els.map(t => t.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+  const after = await page.$$eval('.as-msg.user', els => els.length);
+  return { picked: picked, before: before, after: after, toast: toast };
+};
+const onePick = await compareToast(portfolioIds.slice(0, 1));
+ok('Сравнение: при одной компании — предупреждение, вопрос не отправлен',
+  /ровно две компании/.test(onePick.toast) && onePick.picked === 1 && onePick.after === onePick.before,
+  onePick.toast.slice(0, 40) + ' · выбрано ' + onePick.picked + ' · сообщений ' + onePick.before + ' → ' + onePick.after);
+const threePick = await compareToast(portfolioIds.slice(0, 3));
+ok('Сравнение: при трёх компаниях — предупреждение, вопрос не отправлен',
+  /ровно две компании/.test(threePick.toast) && threePick.picked === 3 && threePick.after === threePick.before,
+  threePick.toast.slice(0, 40) + ' · выбрано ' + threePick.picked + ' · сообщений ' + threePick.before + ' → ' + threePick.after);
+
+// Снимаем выбор и чистим переписку: дальше проверки ассистента без сервера.
+await page.evaluate(() => { const b = document.querySelector('[data-act="bulk-clear"]'); if (b) b.click(); });
+await sleep(250);
+await page.evaluate(() => { const b = document.querySelector('[data-act="as-clear"]'); if (b) b.click(); });
+await sleep(300);
+
+await page.evaluate(async () => {
+  document.querySelector('[data-act="view"][data-view="assistant"]').click();
+  await new Promise(r => setTimeout(r, 300));
+});
+
 // Сервер выключен: пользователь видит причину, а не пустой экран.
 await page.evaluate(() => {
   window.fetch = function () { return Promise.reject(new TypeError('Failed to fetch')); };
@@ -815,8 +1119,8 @@ const excelWide = await page.evaluate(() => {
   const r = el && el.getBoundingClientRect();
   return { visible: !!r && r.width > 0 && r.height > 0, text: el ? el.textContent.trim() : '' };
 });
-ok('Отчётность 1280 px: кнопка «Импорт Excel» видна и подписана',
-  excelWide.visible && /Excel/.test(excelWide.text), JSON.stringify(excelWide));
+ok('Отчётность 1280 px: кнопка загрузки отчётности видна и подписана',
+  excelWide.visible && /Загрузить отчётность/.test(excelWide.text), JSON.stringify(excelWide));
 await page.setViewport({ width: 1600, height: 1000, deviceScaleFactor: 1 });
 await sleep(250);
 
@@ -850,11 +1154,13 @@ const openStmtForm = async s => {
   }, s);
 };
 // Загрузка через ту же кнопку, что нажимает пользователь: диалог выбора файла → файл из testdata/.
-const importExcel = async file => {
+// Импорт идёт через предпросмотр: файл → окно с планом → подтверждение.
+const importExcel = async (file, confirm = true) => {
   const chooser = page.waitForFileChooser({ timeout: 5000 });
   await page.click('.toolbar [data-act="import-xlsx"]');
   await (await chooser).accept([file]);
-  await sleep(900);
+  await sleep(700);
+  if (confirm) { await page.click('#modalFoot [data-act="apply-import"]'); await sleep(900); }
   return page.evaluate(() => Array.from(document.querySelectorAll('.toast')).map(t => t.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
 };
 await page.evaluate(async () => {
@@ -871,6 +1177,35 @@ if (!xlsxMissing.length) {
   // Шаблон «Код | Показатель | годы»: дописывает 2026 и 2027 в текущую компанию.
   await openStmtForm('p1');
   const tplBefore = await readStmtForm();
+
+  // Файл выбран, но данные ещё не тронуты: сначала окно с планом импорта.
+  await importExcel(xlsxPath('import-template.xlsx'), false);
+  const previewState = await page.evaluate(() => {
+    const box = document.getElementById('modal');
+    const body = document.getElementById('modalBody');
+    const foot = document.getElementById('modalFoot');
+    return {
+      open: !!box && box.classList.contains('show'),
+      text: body ? body.innerText.replace(/\s+/g, ' ').trim() : '',
+      foot: foot ? foot.innerText.replace(/\s+/g, ' ').trim() : ''
+    };
+  });
+  const tplAfterPreview = await readStmtForm();
+  ok('Импорт: сначала предпросмотр, до подтверждения данные не меняются',
+    previewState.open && /Распознано/.test(previewState.text) && !tplAfterPreview.years.includes('2026'),
+    previewState.text.slice(0, 90));
+  ok('Импорт: в предпросмотре значения, годы и незнакомые коды',
+    /\d+ значени/.test(previewState.text) && /2026/.test(previewState.text) && /Незнакомые коды/.test(previewState.text),
+    previewState.text.slice(0, 120));
+  ok('Импорт: в окне есть подтверждение и отмена',
+    /Импортировать/.test(previewState.foot) && /Отмена/.test(previewState.foot), previewState.foot);
+  await page.click('#modalFoot [data-act="close"]');
+  await sleep(350);
+  const tplAfterCancel = await readStmtForm();
+  ok('Импорт: отмена предпросмотра не пишет данные',
+    JSON.stringify(tplAfterCancel.cells) === JSON.stringify(tplBefore.cells),
+    'годы ' + tplAfterCancel.years.join(','));
+
   const tplToast = await importExcel(xlsxPath('import-template.xlsx'));
   await openStmtForm('p1');
   const tplP1 = await readStmtForm();
@@ -890,6 +1225,70 @@ if (!xlsxMissing.length) {
   ok('Импорт шаблона: значения попали в форму №2',
     tplP2.cells['2110']['2026'] === '5000' && tplP2.cells['2120']['2027'] === '4200' && tplP2.totals['2400']['2026'] === '870',
     '2110=' + tplP2.cells['2110']['2026'] + ' · 2400=' + tplP2.totals['2400']['2026']);
+
+  // Повторная загрузка того же файла: план честно говорит, что перезаписывать нечего.
+  await importExcel(xlsxPath('import-template.xlsx'), false);
+  const repeatPlan = await page.evaluate(() => {
+    const body = document.getElementById('modalBody');
+    return body ? body.innerText.replace(/\s+/g, ' ').trim() : '';
+  });
+  await page.click('#modalFoot [data-act="close"]');
+  await sleep(300);
+  ok('Импорт: повторный импорт показывает, что данные не изменятся',
+    /изменится 0\b/.test(repeatPlan) && /без изменений [1-9]/.test(repeatPlan), repeatPlan.slice(0, 120));
+
+  // Окно импорта открыто, а рабочее место откатили (Ctrl+Z): запись должна уйти
+  // в живую компанию по id, а не в отвязанный объект из предпросмотра.
+  await importExcel(xlsxPath('import-template.xlsx'), false);
+  await page.keyboard.down('Control');
+  await page.keyboard.press('z');
+  await page.keyboard.up('Control');
+  await sleep(700);
+  const undoOpen = await page.evaluate(() => ({
+    modal: document.getElementById('modal').classList.contains('show'),
+    toasts: Array.from(document.querySelectorAll('.toast')).map(t => t.textContent).join(' | ')
+  }));
+  await page.click('#modalFoot [data-act="apply-import"]');
+  await sleep(900);
+  await openStmtForm('p1');
+  const afterUndoApply = await readStmtForm();
+  ok('Импорт: Ctrl+Z при открытом окне не отвязывает компанию от портфеля',
+    undoOpen.modal && /Отменено/.test(undoOpen.toasts) &&
+      afterUndoApply.cells['1110']['2026'] === '100' && afterUndoApply.totals['1600']['2026'] === '3400',
+    '1110/2026=' + JSON.stringify((afterUndoApply.cells['1110'] || {})['2026']) + ' · ' + undoOpen.toasts.slice(0, 70));
+
+  // Автоснимок перед опасной операцией и восстановление из истории.
+  await openStmtForm('p1');
+  const beforeClear = await readStmtForm();
+  await page.click('.toolbar [data-act="clear-year"]');
+  await sleep(700);
+  const cleared = await readStmtForm();
+  const clearedSum = cleared.cells['1150'] && cleared.cells['1150'][cleared.years[cleared.years.length - 1]];
+  await page.click('#histUndo');
+  await sleep(400);
+  const backupRows = await page.$$eval('#histPop [data-act="open-backup"]',
+    els => els.map(e => e.textContent.replace(/\s+/g, ' ').trim()));
+  ok('Копия перед очисткой года записана в историю',
+    backupRows.length > 0 && /очистка года/.test(backupRows[0]), backupRows[0] || 'копий нет');
+  ok('Копия перед импортом тоже осталась в истории',
+    backupRows.some(l => /импорт Excel/.test(l)), backupRows.join(' | ').slice(0, 110));
+  ok('Очистка года действительно стёрла значения', clearedSum === '', JSON.stringify(clearedSum));
+  await page.click('#histPop [data-act="open-backup"]');
+  await sleep(400);
+  const backupDiff = await page.evaluate(() => ({
+    body: (document.getElementById('modalBody') || {}).innerText || '',
+    foot: (document.getElementById('modalFoot') || {}).innerText || ''
+  }));
+  ok('Копия открывается со сравнением, а не сразу восстанавливается',
+    /Компаний в копии/.test(backupDiff.body) && /Восстановить всё/.test(backupDiff.foot),
+    backupDiff.body.replace(/\s+/g, ' ').slice(0, 90));
+  await page.click('#modalFoot [data-act="restore-backup-all"]');
+  await sleep(900);
+  await openStmtForm('p1');
+  const restored = await readStmtForm();
+  ok('Восстановление копии возвращает данные года',
+    JSON.stringify(restored.cells) === JSON.stringify(beforeClear.cells),
+    'лет ' + beforeClear.years.length + ', значений ' + Object.keys(beforeClear.cells).length);
 
   // Формы ФНС: создают компанию по ИНН из шапки и заполняют формы №1 и №2.
   const coBefore = (await page.$$('.co-card')).length;
@@ -912,6 +1311,635 @@ if (!xlsxMissing.length) {
   ok('Импорт ФНС: форма №2 заполнена из листа ОФР',
     fnsP2.cells['2110']['2026'] === '7000' && fnsP2.cells['2120']['2027'] === '5600' && fnsP2.totals['2400']['2027'] === '1490',
     '2110=' + fnsP2.cells['2110']['2026'] + ' · 2400=' + fnsP2.totals['2400']['2027']);
+}
+
+/* ------------------------------ 26. арифметика в ячейке отчётности */
+// Выражение считается при уходе из поля: в ячейке остаётся результат, данные
+// меняются один раз и отменяются одним Ctrl+Z. Ошибка выражения поле не меняет.
+await page.evaluate(async () => {
+  const nav = document.querySelector('[data-act="view"][data-view="statements"]');
+  if (nav) nav.click();
+  await new Promise(r => setTimeout(r, 400));
+});
+await openStmtForm('p1');
+const exprSel = 'input.cell[data-code="1150"][data-yi="0"]';
+const cellText = sel => page.$eval(sel, el => el.value);
+const typeCell = async (sel, text) => {
+  await page.$eval(sel, el => { el.focus(); el.select(); });
+  await page.type(sel, text);
+  await page.$eval(sel, el => { el.blur(); });
+  await sleep(350);
+};
+const undoStep = async () => {
+  await page.keyboard.down('Control'); await page.keyboard.press('KeyZ'); await page.keyboard.up('Control');
+  await sleep(500);
+};
+const baseSum = (await cellText(exprSel)).trim();
+ok('Арифметика: в строке 1150 есть число для проверки', /^-?\d+([.,]\d+)?$/.test(baseSum), baseSum);
+
+await typeCell(exprSel, '2100+150');
+ok('Арифметика: «2100+150» даёт 2250', (await cellText(exprSel)) === '2250', await cellText(exprSel));
+await undoStep();
+ok('Арифметика: вся правка отменяется одним Ctrl+Z', (await cellText(exprSel)) === baseSum,
+  baseSum + ' → ' + await cellText(exprSel));
+
+await typeCell(exprSel, '=1200+300');
+ok('Арифметика: «=1200+300» даёт 1500', (await cellText(exprSel)) === '1500', await cellText(exprSel));
+await undoStep();
+ok('Арифметика: явное выражение тоже отменяется одним шагом', (await cellText(exprSel)) === baseSum,
+  await cellText(exprSel));
+
+await typeCell(exprSel, '*1,2');
+const times = Number((await cellText(exprSel)).replace(',', '.'));
+ok('Арифметика: «*1,2» считается от текущего значения',
+  Math.abs(times - Number(baseSum) * 1.2) < 1e-6, baseSum + ' → ' + times);
+await undoStep();
+ok('Арифметика: «*1,2» отменяется одним шагом', (await cellText(exprSel)) === baseSum, await cellText(exprSel));
+
+await typeCell(exprSel, '/2');
+const half = Number((await cellText(exprSel)).replace(',', '.'));
+ok('Арифметика: «/2» делит текущее значение', Math.abs(half - Number(baseSum) / 2) < 1e-6,
+  baseSum + ' → ' + half);
+await undoStep();
+
+await typeCell(exprSel, '=5/0');
+await openStmtForm('p2');
+await openStmtForm('p1');
+ok('Арифметика: деление на ноль данные не меняет', (await cellText(exprSel)) === baseSum, await cellText(exprSel));
+
+// Ошибка выражения не добавляет шаг истории, а повторная правка той же ячейки —
+// отдельный шаг: Ctrl+Z откатывает ровно одну правку.
+await typeCell(exprSel, '2100+150');
+await typeCell(exprSel, '/2');
+await typeCell(exprSel, '=5/0');
+await undoStep();
+ok('Арифметика: ошибка выражения не добавила шаг истории',
+  (await cellText(exprSel)) === '2250', await cellText(exprSel));
+await undoStep();
+ok('Арифметика: вторая правка той же ячейки — отдельный шаг',
+  (await cellText(exprSel)) === baseSum, await cellText(exprSel));
+
+const emptySel = await page.evaluate(() => {
+  const table = document.querySelector('.stmt-body table.data');
+  if (!table) return null;
+  const el = Array.from(table.querySelectorAll('input.cell[data-code]')).find(i => i.value === '');
+  return el ? 'input.cell[data-code="' + el.dataset.code + '"][data-yi="' + el.dataset.yi + '"]' : null;
+});
+ok('Арифметика: в форме есть пустая строка для проверки', !!emptySel, emptySel || 'все строки заполнены');
+if (emptySel) {
+  await typeCell(emptySel, '*1,2');
+  await openStmtForm('p2');
+  await openStmtForm('p1');
+  ok('Арифметика: «*1,2» в пустой ячейке оставляет её пустой', (await cellText(emptySel)) === '',
+    JSON.stringify(await cellText(emptySel)));
+}
+
+/* --------------- 26d. автосохранение: индикатор и запись при уходе --------- */
+// Правка числа сразу попадает в данные, а в localStorage — с задержкой 220 мс.
+// Уход со страницы (pagehide) обязан дописать снимок, не дожидаясь таймера.
+const saveProbe = await page.evaluate((sel) => {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const el = document.querySelector(sel);
+  el.focus(); el.select();
+  el.value = '987654';
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  const box = document.getElementById('saveState');
+  const read = () => ({
+    state: box ? box.dataset.state : '',
+    text: box ? box.innerText.replace(/\s+/g, ' ').trim() : ''
+  });
+  const pending = read();
+  window.dispatchEvent(new Event('pagehide'));
+  const raw = localStorage.getItem('finspectr.workspace.v1') || '';
+  return { pending: pending, after: read(), stored: raw.indexOf('987654') >= 0,
+    indicator: raw.indexOf('Сохранено') >= 0 || raw.indexOf('Сохраняем') >= 0 };
+}, exprSel);
+ok('Сохранение: индикатор показывает «Сохраняем…» сразу после правки',
+  saveProbe.pending.state === 'pending' && /Сохраняем/.test(saveProbe.pending.text),
+  saveProbe.pending.state + ' · ' + saveProbe.pending.text);
+ok('Сохранение: уход со страницы записывает правку без ожидания таймера',
+  saveProbe.stored && saveProbe.after.state === 'saved' && /Сохранено в \d\d:\d\d/.test(saveProbe.after.text),
+  'в снимке: ' + saveProbe.stored + ' · ' + saveProbe.after.text);
+ok('Сохранение: подпись индикатора не попадает в снимок', !saveProbe.indicator,
+  saveProbe.indicator ? 'в снимке есть подпись индикатора' : 'снимок без подписи');
+await typeCell(exprSel, baseSum);
+ok('Сохранение: после возврата значения в ячейке прежнее число', (await cellText(exprSel)) === baseSum,
+  await cellText(exprSel));
+
+// Неразобранный ввод не остаётся в поле «фантомом»: возвращается прежнее значение,
+// а тост объясняет, что именно не поняли.
+await typeCell(exprSel, 'abc');
+const badToast = await page.evaluate(() => Array.from(document.querySelectorAll('.toast'))
+  .map(t => t.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+ok('Ввод: неразобранное выражение возвращает прежнее значение', (await cellText(exprSel)) === baseSum,
+  '«abc» → ' + (await cellText(exprSel)));
+ok('Ввод: о неразобранном выражении есть сообщение', /Не понял/.test(badToast), badToast.slice(0, 90));
+
+/* ---------------- 26b. Ctrl+D: одиночная ячейка и диапазон */
+// Одиночная ячейка берёт значение сверху (как в Excel), диапазон повторяет
+// верхнюю строку вниз; вся операция — один шаг истории с отменой.
+const gridPick = await page.evaluate(() => {
+  const table = document.querySelector('.stmt-body table.data');
+  if (!table) return null;
+  const rows = Array.from(table.querySelectorAll('tr')).map(tr => Array.from(tr.querySelectorAll('input.cell[data-yi="0"]')));
+  const found = [];
+  for (let s = 0; s + 2 < rows.length; s++) {
+    if (!rows[s].length || !rows[s + 1].length || !rows[s + 2].length) continue;
+    if (rows[s][0].value === '') continue;
+    found.push({
+      src: rows[s][0].dataset.code, mid: rows[s + 1][0].dataset.code, end: rows[s + 2][0].dataset.code,
+      srcVal: rows[s][0].value, midVal: rows[s + 1][0].value, endVal: rows[s + 2][0].value
+    });
+  }
+  // Окно, где значение источника отличается от цели: иначе копию не отличить.
+  return found.find(f => f.srcVal !== f.midVal) || found[0] || null;
+});
+ok('Ctrl+D: в форме есть три строки подряд для проверки', !!gridPick,
+  gridPick ? [gridPick.src, gridPick.mid, gridPick.end].join(' → ') : 'нет строк');
+const gridSel = code => 'input.cell[data-code="' + code + '"][data-yi="0"]';
+const gridVals = codes => page.evaluate(cs => cs.map(c =>
+  (document.querySelector('input.cell[data-code="' + c + '"][data-yi="0"]') || {}).value), codes || [gridPick.mid, gridPick.end]);
+const ctrlD = async () => {
+  await page.keyboard.down('Control'); await page.keyboard.press('KeyD'); await page.keyboard.up('Control');
+  await sleep(400);
+};
+const gridUndo = async () => {
+  await page.keyboard.down('Control'); await page.keyboard.press('KeyZ'); await page.keyboard.up('Control');
+  await sleep(500);
+};
+
+if (gridPick) {
+  await page.focus(gridSel(gridPick.mid));
+  await ctrlD();
+  const one = await gridVals();
+  ok('Ctrl+D на одиночной ячейке берёт значение сверху, сосед ниже цел',
+    one[0] === gridPick.srcVal && one[1] === gridPick.endVal, one.join(' / ') + ' при источнике ' + gridPick.srcVal);
+  await gridUndo();
+  ok('Ctrl+D: заполнение одной ячейки отменяется одним Ctrl+Z',
+    (await gridVals())[0] === gridPick.midVal, (await gridVals()).join(' / '));
+
+  await page.click(gridSel(gridPick.src));
+  await page.keyboard.down('Shift');
+  await page.click(gridSel(gridPick.end));
+  await page.keyboard.up('Shift');
+  await ctrlD();
+  const two = await gridVals();
+  const gridToast = await page.evaluate(() => Array.from(document.querySelectorAll('.toast'))
+    .map(t => t.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+  ok('Ctrl+D на диапазоне повторяет верхнюю строку вниз', two[0] === gridPick.srcVal && two[1] === gridPick.srcVal,
+    two.join(' / ') + ' при источнике ' + gridPick.srcVal);
+  ok('Ctrl+D: в тосте две заполненные ячейки', /Заполнение вниз: 2 ячейки/.test(gridToast), gridToast.slice(-60));
+  await gridUndo();
+  const back = await gridVals();
+  ok('Ctrl+D: диапазон отменяется одним Ctrl+Z', back[0] === gridPick.midVal && back[1] === gridPick.endVal, back.join(' / '));
+}
+
+/* ------------- 26b-2. Ctrl+R: одиночная ячейка берёт прошлый год */
+// Без выделения Ctrl+R копирует значение из левого столбца — подсказку можно
+// принять без ввода; на диапазоне по-прежнему повторяется левая колонка.
+await openStmtForm('p1');
+const yearRows = await page.evaluate(() => {
+  const out = [];
+  Array.from(document.querySelectorAll('.stmt-body table.data tr')).forEach(tr => {
+    const a = tr.querySelector('input.cell[data-code][data-yi="0"]');
+    const b = tr.querySelector('input.cell[data-code][data-yi="1"]');
+    if (a && b && a.value !== '' && b.value !== '' && a.value !== b.value) {
+      out.push({ code: a.dataset.code, prev: a.value, cur: b.value });
+    }
+  });
+  return out;
+});
+ok('Ctrl+R: есть строки с разными значениями двух лет', yearRows.length >= 2, yearRows.length + ' строк');
+if (yearRows.length) {
+  const row = yearRows[0];
+  const sel0 = 'input.cell[data-code="' + row.code + '"][data-yi="0"]';
+  const sel1 = 'input.cell[data-code="' + row.code + '"][data-yi="1"]';
+  const ctrlR = async () => {
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyR'); await page.keyboard.up('Control');
+    await sleep(400);
+  };
+  await page.focus(sel1);
+  await ctrlR();
+  const gotR = await page.$eval(sel1, el => el.value);
+  ok('Ctrl+R на одиночной ячейке копирует прошлый год', gotR === row.prev, gotR + ' при прошлом ' + row.prev);
+  const rToast = await page.evaluate(() => Array.from(document.querySelectorAll('.toast'))
+    .map(t => t.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+  ok('Ctrl+R: тост называет заполнение из прошлого года', /Заполнение из прошлого года: 1 ячейка/.test(rToast), rToast.slice(-60));
+  await gridUndo();
+  const backR = await page.$eval(sel1, el => el.value);
+  ok('Ctrl+R: копия из прошлого года отменяется одним Ctrl+Z', backR === row.cur, backR + ' было ' + row.cur);
+
+  await page.focus(sel0);
+  await ctrlR();
+  const firstToast = await page.evaluate(() => Array.from(document.querySelectorAll('.toast'))
+    .map(t => t.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+  ok('Ctrl+R в первом году сообщает, что левее брать нечего', /Левее первого года/.test(firstToast), firstToast.slice(-60));
+  ok('Ctrl+R в первом году не меняет значение', (await page.$eval(sel0, el => el.value)) === row.prev,
+    await page.$eval(sel0, el => el.value));
+
+  if (yearRows.length >= 2) {
+    const second = yearRows[1];
+    await page.click(sel0);
+    await page.keyboard.down('Shift');
+    await page.click('input.cell[data-code="' + second.code + '"][data-yi="1"]');
+    await page.keyboard.up('Shift');
+    await ctrlR();
+    const filledR = await page.evaluate(codes => codes.map(c =>
+      document.querySelector('input.cell[data-code="' + c + '"][data-yi="1"]').value), [row.code, second.code]);
+    ok('Ctrl+R на диапазоне по-прежнему тянет левую колонку вправо',
+      filledR[0] === row.prev && filledR[1] === second.prev, filledR.join(' / '));
+    await gridUndo();
+    const restoredR = await page.evaluate(codes => codes.map(c =>
+      document.querySelector('input.cell[data-code="' + c + '"][data-yi="1"]').value), [row.code, second.code]);
+    ok('Ctrl+R: диапазон отменяется одним Ctrl+Z', restoredR[0] === row.cur && restoredR[1] === second.cur,
+      restoredR.join(' / '));
+  }
+}
+
+/* --------- 26c. Подсказка прошлого года и Δ к нему в ячейках формы */
+// В пустой ячейке вместо «0» — значение прошлого года, под числом — разница
+// к нему в текущих единицах. Это только DOM: данные года не меняются.
+await openStmtForm('p1');
+const hintView = await page.evaluate(() => {
+  const table = document.querySelector('.stmt-body table.data');
+  if (!table) return null;
+  const inputs = Array.from(table.querySelectorAll('input.cell[data-code]'));
+  const state = el => {
+    if (!el) return null;
+    const td = el.parentNode;
+    const prev = td.closest('tr').querySelector('input.cell[data-code][data-yi="0"]');
+    const delta = td.querySelector('.cell-delta');
+    return {
+      code: el.dataset.code, value: el.value, placeholder: el.placeholder,
+      title: el.title || '', prev: prev ? prev.value : '',
+      delta: delta ? delta.textContent : ''
+    };
+  };
+  const next = inputs.filter(el => el.dataset.yi === '1');
+  return {
+    filled: state(next.find(el => el.value !== '' && el.placeholder !== '0')),
+    empty: state(next.find(el => el.value === '' && el.placeholder !== '0'))
+  };
+});
+ok('Подсказка: в форме есть ячейки с прошлым годом',
+  !!hintView && (!!hintView.filled || !!hintView.empty),
+  hintView ? [hintView.filled && hintView.filled.code, hintView.empty && hintView.empty.code].filter(Boolean).join(', ') : 'нет таблицы');
+
+if (hintView && hintView.filled) {
+  const f = hintView.filled;
+  ok('Подсказка: placeholder показывает число прошлого года, а не 0',
+    f.placeholder !== '0' && num(f.placeholder) === num(f.prev) && num(f.prev) !== 0,
+    f.placeholder + ' при прошлом ' + f.prev);
+  ok('Подсказка: под значением видна разница к прошлому году',
+    Math.abs(num(f.delta) - (num(f.value) - num(f.prev))) < 0.5,
+    f.delta + ' при ' + f.value + ' и ' + f.prev);
+  ok('Подсказка: прошлый год назван и в подсказке ячейки', /Прошлый год:/.test(f.title), f.title);
+
+  // Δ пересчитывается прямо на вводе, не дожидаясь ухода из поля.
+  const hintSel = 'input.cell[data-code="' + f.code + '"][data-yi="1"]';
+  const typed = String(num(f.prev) + 50);
+  await page.$eval(hintSel, el => { el.focus(); el.select(); });
+  await page.keyboard.type(typed);
+  await sleep(250);
+  const live = await page.$eval(hintSel, el => {
+    const d = el.parentNode.querySelector('.cell-delta');
+    return d ? d.textContent : '';
+  });
+  ok('Подсказка: разница пересчитывается на вводе', Math.abs(num(live) - 50) < 0.5,
+    live + ' при вводе ' + typed);
+  await page.$eval(hintSel, el => { el.blur(); });
+  await sleep(300);
+  await undoStep();
+  const restored = await page.$eval(hintSel, el => el.value);
+  ok('Подсказка: правка отменяется одним Ctrl+Z', restored === f.value, restored + ' было ' + f.value);
+}
+
+// Пустая ячейка показывает прошлый год вместо «0»: очищаем ячейку с прошлым
+// годом — подсказка остаётся, значения в ней нет.
+const probe = hintView && (hintView.empty || hintView.filled);
+if (probe) {
+  const probeSel = 'input.cell[data-code="' + probe.code + '"][data-yi="1"]';
+  const before = await page.$eval(probeSel, el => el.value);
+  if (before !== '') {
+    await page.$eval(probeSel, el => { el.focus(); el.select(); });
+    await page.keyboard.press('Backspace');
+    await page.$eval(probeSel, el => { el.blur(); });
+    await sleep(350);
+  }
+  const emptyState = await page.$eval(probeSel, el => ({
+    value: el.value, placeholder: el.placeholder, blank: el.classList.contains('blank')
+  }));
+  ok('Подсказка: пустая ячейка вместо 0 показывает прошлый год',
+    emptyState.value === '' && emptyState.placeholder !== '0' && num(emptyState.placeholder) === num(probe.prev),
+    JSON.stringify(emptyState));
+  ok('Подсказка: очищенная ячейка помечена как незаполненная', emptyState.blank === true, JSON.stringify(emptyState));
+
+  // Ctrl+R в пустой ячейке принимает подсказку: в данные уходит число прошлого
+  // года, а не текст подсказки, и это один шаг истории.
+  await page.focus(probeSel);
+  await page.keyboard.down('Control'); await page.keyboard.press('KeyR'); await page.keyboard.up('Control');
+  await sleep(400);
+  const accepted = await page.$eval(probeSel, el => ({ value: el.value, blank: el.classList.contains('blank') }));
+  ok('Подсказка: Ctrl+R принимает прошлый год без ввода',
+    accepted.value === emptyState.placeholder && !accepted.blank, JSON.stringify(accepted));
+  await gridUndo();
+  const reverted = await page.$eval(probeSel, el => ({ value: el.value, blank: el.classList.contains('blank') }));
+  ok('Подсказка: принятый прошлый год отменяется одним Ctrl+Z',
+    reverted.value === '' && reverted.blank === true, JSON.stringify(reverted));
+
+  // Подсказка — не источник: Ctrl+D по диапазону от пустой ячейки не подставляет
+  // прошлый год и не стирает строки ниже.
+  const ghostBelow = await page.evaluate(sel => {
+    const el = document.querySelector(sel);
+    const cells = Array.from(document.querySelectorAll('.stmt-body input.cell[data-code][data-yi="1"]'));
+    const below = cells.slice(cells.indexOf(el) + 1).find(c => c.value !== '');
+    return below ? { code: below.dataset.code, value: below.value } : null;
+  }, probeSel);
+  ok('Подсказка: под пустой ячейкой есть заполненная строка', !!ghostBelow,
+    ghostBelow ? ghostBelow.code + '=' + ghostBelow.value : 'нет строки');
+  if (ghostBelow) {
+    const belowSel = 'input.cell[data-code="' + ghostBelow.code + '"][data-yi="1"]';
+    await page.click(probeSel);
+    await page.keyboard.down('Shift');
+    await page.click(belowSel);
+    await page.keyboard.up('Shift');
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyD'); await page.keyboard.up('Control');
+    await sleep(400);
+    const belowAfter = await page.$eval(belowSel, el => el.value);
+    const ghostToast = await page.evaluate(() => Array.from(document.querySelectorAll('.toast'))
+      .map(t => t.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+    ok('Подсказка: Ctrl+D от пустой ячейки не стирает строки ниже',
+      belowAfter === ghostBelow.value, belowAfter + ' было ' + ghostBelow.value);
+    ok('Подсказка: Ctrl+D от пустой ячейки сообщает, что заполнять нечем',
+      /Заполнять нечем/.test(ghostToast), ghostToast.slice(-70));
+  }
+
+  await openStmtForm('p2');
+  await openStmtForm('p1');
+  const stillEmpty = await page.$eval(probeSel, el => el.value);
+  ok('Подсказка: подсказка не записалась в данные года', stillEmpty === '', JSON.stringify(stillEmpty));
+  const inSnapshot = await page.evaluate((code) => {
+    const raw = localStorage.getItem('finspectr.workspace.v1') || '';
+    const snap = raw ? JSON.parse(raw) : null;
+    const card = document.querySelector('.co-card.active');
+    const co = snap && card ? snap.companies.find(c => c.id === card.dataset.id) : null;
+    return !!(co && co.years[1] && co.years[1].data && co.years[1].data[code] !== undefined);
+  }, probe.code);
+  ok('Подсказка: в снимке localStorage её тоже нет', !inSnapshot,
+    inSnapshot ? 'ключ ' + probe.code + ' записан' : 'ключа нет');
+  if (before !== '') await undoStep();
+}
+
+// Те же подсказки — в таблице дополнительных показателей (форма №6).
+// У импортированной компании они пустые, поэтому прошлый год готовим сами.
+await openStmtForm('p6');
+const extraKey = await page.evaluate(() => {
+  const el = document.querySelector('.stmt-body input.cell[data-extra][data-yi="0"]');
+  return el ? el.dataset.extra : null;
+});
+ok('Подсказка: в форме №6 есть доп. показатель для проверки', !!extraKey, extraKey || 'нет таблицы');
+if (extraKey) {
+  await typeCell('input.cell[data-extra="' + extraKey + '"][data-yi="0"]', '100');
+  await openStmtForm('p6');   // placeholder строится при рендере формы
+  const extrasHint = await page.evaluate(key => {
+    const el = document.querySelector('input.cell[data-extra="' + key + '"][data-yi="1"]');
+    const prev = document.querySelector('input.cell[data-extra="' + key + '"][data-yi="0"]');
+    if (!el || !prev) return null;
+    return {
+      prev: prev.value, placeholder: el.placeholder,
+      hasDelta: !!el.parentNode.querySelector('.cell-delta')
+    };
+  }, extraKey);
+  ok('Подсказка: в доп. показателях тоже виден прошлый год',
+    !!extrasHint && extrasHint.placeholder !== '0' && num(extrasHint.placeholder) === num(extrasHint.prev) && extrasHint.hasDelta,
+    extrasHint ? JSON.stringify(extrasHint) : 'нет строки');
+  await undoStep();
+}
+await openStmtForm('p1');
+
+/* --------------------- 27. смена года не сбрасывает прокрутку и курсор */
+// Год меняют щелчком по заголовку столбца: таблица перерисовывается, но рабочая
+// область остаётся на той же прокрутке, а курсор — в той же строке нового года.
+await openStmtForm('p1');
+// Источник для Ctrl+D после смены года: строка над 1150 в новом году.
+await typeCell('input.cell[data-code="1120"][data-yi="1"]', '777');
+const yearSwitch = await page.evaluate(async () => {
+  const cell = document.querySelector('.cell[data-code="1150"][data-yi="0"]');
+  const root = document.querySelector('#workRoot');
+  if (!cell || !root) return null;
+  cell.focus();
+  root.scrollTop = 160;
+  await new Promise(r => setTimeout(r, 600));   // плавная прокрутка успевает встать
+  const before = root.scrollTop;
+  const th = document.querySelector('.stmt-body th[data-act="year"][data-idx="1"]');
+  if (!th) return null;
+  th.click();                                   // без прокрутки к заголовку
+  await new Promise(r => setTimeout(r, 500));
+  const a = document.activeElement;
+  return {
+    before: before,
+    top: root.scrollTop,
+    code: a && a.dataset ? a.dataset.code || '' : '',
+    yi: a && a.dataset ? a.dataset.yi : '',
+    head: (document.querySelector('.stmt-body th[data-act="year"][data-idx="1"]') || {}).textContent || ''
+  };
+});
+ok('Смена года: заголовок столбца переключает год', !!yearSwitch && /●/.test(yearSwitch.head),
+  yearSwitch && yearSwitch.head);
+ok('Смена года: прокрутка рабочей области не сбрасывается',
+  !!yearSwitch && yearSwitch.before > 100 && Math.abs(yearSwitch.top - yearSwitch.before) <= 1,
+  yearSwitch ? yearSwitch.before + ' → ' + yearSwitch.top : 'нет таблицы');
+ok('Смена года: курсор остаётся в той же строке нового года',
+  !!yearSwitch && yearSwitch.code === '1150' && yearSwitch.yi === '1',
+  yearSwitch ? yearSwitch.code + ' / yi=' + yearSwitch.yi : 'ячейка не найдена');
+
+// Поток «значение → следующий год → Ctrl+D»: значение приготовлено в строке над
+// 1150, курсор после смены года уже стоит в 1150 — заполнение идёт без
+// повторного щелчка по ячейке.
+const flowBefore = await page.$eval('input.cell[data-code="1150"][data-yi="1"]', el => el.value);
+await page.keyboard.down('Control'); await page.keyboard.press('KeyD'); await page.keyboard.up('Control');
+await sleep(400);
+const filled = await page.$eval('input.cell[data-code="1150"][data-yi="1"]', el => el.value);
+ok('Смена года: Ctrl+D сразу работает в восстановленной строке', filled === '777',
+  filled + ' при значении сверху 777');
+await undoStep();
+const back = await page.$eval('input.cell[data-code="1150"][data-yi="1"]', el => el.value);
+ok('Смена года: это заполнение отменяется одним Ctrl+Z', back === flowBefore, back + ' было ' + flowBefore);
+await undoStep();   // убираем подготовленное значение в строке выше
+
+// Тот же возврат в строку — при выборе года в панели параметров.
+const panelSwitch = await page.evaluate(async () => {
+  const cell = document.querySelector('.cell[data-code="1210"][data-yi="1"]');
+  const sel = document.querySelector('select[data-param="yearIdx"]');
+  if (!cell || !sel) return null;
+  cell.focus();
+  sel.value = '0';
+  sel.dispatchEvent(new Event('change', { bubbles: true }));
+  await new Promise(r => setTimeout(r, 450));
+  const a = document.activeElement;
+  return { code: a && a.dataset ? a.dataset.code || '' : '', yi: a && a.dataset ? a.dataset.yi : '' };
+});
+ok('Смена года из панели параметров: курсор в той же строке выбранного года',
+  !!panelSwitch && panelSwitch.code === '1210' && panelSwitch.yi === '0',
+  panelSwitch ? panelSwitch.code + ' / yi=' + panelSwitch.yi : 'нет списка года');
+
+await page.evaluate(() => {
+  const th = document.querySelector('.stmt-body th[data-act="year"][data-idx="0"]');
+  if (th) th.click();
+});
+await sleep(400);
+
+/* ---- 28. импорт ФНС в созданную вручную компанию не заводит дубль -------- */
+// Сценарий пользователя: создать компанию и загрузить в неё баланс и ОФР.
+// Раньше компания искалась только по ИНН из файла, а у созданной вручную ИНН
+// нет — импорт добавлял вторую компанию вместо заполнения её форм.
+if (!xlsxMissing.length) {
+  const ctx = await browser.createBrowserContext();
+  const p2 = await ctx.newPage();
+  await p2.setViewport({ width: 1600, height: 1000 });
+  await p2.goto(PAGE_URL, { waitUntil: 'networkidle0' });
+  await sleep(900);
+  const seeded = (await p2.$$('.co-card')).length;
+  await p2.click('.new-co-btn');
+  await sleep(300);
+  await p2.type('#nName', 'ООО «РОМАШКА»');
+  await p2.click('[data-act="create-co"]');
+  await sleep(700);
+  const made = (await p2.$$('.co-card')).length;
+  const noInnCard = await p2.$$eval('.co-card', els => els.some(e => e.innerText.indexOf('ИНН не задан') >= 0));
+  ok('Компания, созданная без ИНН, подписана «ИНН не задан»', noInnCard, noInnCard ? '' : 'подписи нет');
+  const chooser2 = p2.waitForFileChooser({ timeout: 5000 });
+  await p2.click('.toolbar [data-act="import-xlsx"]');
+  await (await chooser2).accept([xlsxPath('import-fns.xlsx')]);
+  await sleep(700);
+  await p2.click('#modalFoot [data-act="apply-import"]');
+  await sleep(900);
+  const after2 = (await p2.$$('.co-card')).length;
+  const dupToast = await p2.evaluate(() => Array.from(document.querySelectorAll('.toast'))
+    .map(t => t.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+  const dupYears = await p2.evaluate(() => Array.from(document.querySelectorAll('.stmt-body thead th'))
+    .slice(1).map(t => t.textContent.trim().replace(/\s*●$/, '')));
+  const gotInn = await p2.$$eval('.co-card', els => els.some(e => e.innerText.indexOf('9999000011') >= 0));
+  ok('Импорт ФНС в созданную вручную компанию не создаёт вторую',
+    made === seeded + 1 && after2 === made, seeded + ' → ' + made + ' → ' + after2);
+  ok('Импорт ФНС заполняет формы созданной компании и подхватывает её ИНН',
+    /Обновлена «/.test(dupToast) && dupYears.includes('2026') && dupYears.includes('2027') && gotInn,
+    dupToast.slice(-90) + ' · ИНН ' + (gotInn ? 'из файла' : 'не подхвачен'));
+
+  // Тёзка с другим ИНН не перехватывает импорт: данные идут той компании,
+  // которой принадлежит ИНН из файла, а не первой по названию.
+  await p2.click('.new-co-btn');
+  await sleep(300);
+  await p2.type('#nName', 'ООО «РОМАШКА»');
+  await p2.type('#nInn', '1234567890');
+  await p2.click('[data-act="create-co"]');
+  await sleep(700);
+  const chooser3 = p2.waitForFileChooser({ timeout: 5000 });
+  await p2.click('.toolbar [data-act="import-xlsx"]');
+  await (await chooser3).accept([xlsxPath('import-fns.xlsx')]);
+  await sleep(700);
+  await p2.click('#modalFoot [data-act="apply-import"]');
+  await sleep(900);
+  const twin = await p2.evaluate(() => {
+    const card = Array.from(document.querySelectorAll('.co-card')).find(el => el.innerText.indexOf('1234567890') >= 0);
+    if (card) { const open = card.querySelector('.co-open'); if (open) open.click(); }
+    return new Promise(r => setTimeout(() => r(Array.from(document.querySelectorAll('.stmt-body thead th'))
+      .slice(1).map(t => t.textContent.trim().replace(/\s*●$/, ''))), 450));
+  });
+  const withTwin = (await p2.$$('.co-card')).length;
+  ok('Импорт ФНС: тёзка с другим ИНН не получает чужие данные',
+    withTwin === seeded + 2 && !twin.includes('2026') && !twin.includes('2027'),
+    withTwin + ' компаний · годы тёзки ' + twin.join(','));
+  await ctx.close();
+
+  // Та же проверка для карточки без ИНН, куда уже введены данные: она не
+  // «только что созданная», поэтому импорт заводит отдельную компанию.
+  const ctx2 = await browser.createBrowserContext();
+  const p3 = await ctx2.newPage();
+  await p3.setViewport({ width: 1600, height: 1000 });
+  await p3.goto(PAGE_URL, { waitUntil: 'networkidle0' });
+  await sleep(900);
+  await p3.click('.new-co-btn');
+  await sleep(300);
+  await p3.type('#nName', 'ООО «РОМАШКА»');
+  await p3.click('[data-act="create-co"]');
+  await sleep(700);
+  await p3.evaluate(() => {
+    const el = document.querySelector('input.cell[data-code="1150"][data-yi="0"]');
+    el.focus(); el.value = '777';
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.blur();
+  });
+  await sleep(500);
+
+  // Компания без ИНН: нигде не должно быть выдуманного номера, пустых скобок
+  // или пустого места в имени файла.
+  const noInn = await p3.evaluate(async () => {
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const out = { card: '', drawer: '', hero: '', report: '', file: '' };
+    const card = document.querySelector('.co-card.active');
+    out.card = card ? card.innerText.replace(/\s+/g, ' ') : '';
+    const save = window.FinLib.download;
+    window.FinLib.download = (blob, name) => { out.file = name; };
+    const csv = document.querySelector('.toolbar [data-act="export-stmt-csv"]');
+    if (csv) csv.click();
+    window.FinLib.download = save;
+    const open = card ? card.querySelector('[data-act="drawer"]') : null;
+    if (open) open.click();
+    await wait(300);
+    const sub = document.getElementById('drawerSub');
+    out.drawer = sub ? sub.textContent : '';
+    const close = document.querySelector('#drawer [data-act="close"]');
+    if (close) close.click();
+    await wait(200);
+    const dash = document.querySelector('[data-act="view"][data-view="dashboard"]');
+    if (dash) dash.click();
+    await wait(450);
+    const hero = document.querySelector('.hero-meta');
+    out.hero = hero ? hero.innerText.replace(/\s+/g, ' ') : '';
+    const rep = document.querySelector('[data-act="view"][data-view="report"]');
+    if (rep) rep.click();
+    await wait(700);
+    const paper = document.getElementById('paper');
+    const text = paper ? paper.innerText.replace(/\s+/g, ' ') : '';
+    const at = text.indexOf('Анализ выполнен');
+    out.report = at >= 0 ? text.slice(at, at + 150) : '';
+    const back = document.querySelector('[data-act="view"][data-view="statements"]');
+    if (back) back.click();
+    await wait(450);
+    return out;
+  });
+  ok('Компания без ИНН: карточка в портфеле и карточка компании подписаны «ИНН не задан»',
+    /ИНН не задан/.test(noInn.card) && /ИНН не задан/.test(noInn.drawer),
+    noInn.card.slice(0, 45) + ' · ' + noInn.drawer);
+  ok('Компания без ИНН: в шапке анализа нет пустого ИНН',
+    /ИНН не задан/.test(noInn.hero), noInn.hero.slice(0, 70));
+  ok('Компания без ИНН: в отчёте нет пустых скобок под ИНН',
+    noInn.report !== '' && !/ИНН/.test(noInn.report), noInn.report.slice(0, 100));
+  ok('Компания без ИНН: в имени файла пометка bez-inn, а не пустота',
+    /bez-inn/.test(noInn.file), noInn.file || 'имя не перехвачено');
+
+  const filledCos = (await p3.$$('.co-card')).length;
+  const chooser4 = p3.waitForFileChooser({ timeout: 5000 });
+  await p3.click('.toolbar [data-act="import-xlsx"]');
+  await (await chooser4).accept([xlsxPath('import-fns.xlsx')]);
+  await sleep(700);
+  await p3.click('#modalFoot [data-act="apply-import"]');
+  await sleep(900);
+  const nowCos = (await p3.$$('.co-card')).length;
+  const manual = await p3.evaluate(() => {
+    const card = Array.from(document.querySelectorAll('.co-card')).find(el => el.innerText.indexOf('ИНН не задан') >= 0);
+    if (card) { const open = card.querySelector('.co-open'); if (open) open.click(); }
+    return new Promise(r => setTimeout(() => r({
+      noInn: !!card,
+      years: Array.from(document.querySelectorAll('.stmt-body thead th')).slice(1)
+        .map(t => t.textContent.trim().replace(/\s*●$/, ''))
+    }), 450));
+  });
+  ok('Импорт ФНС: карточка без ИНН, но с данными, не забирает чужой отчёт',
+    nowCos === filledCos + 1 && manual.noInn && !manual.years.includes('2026'),
+    filledCos + ' → ' + nowCos + ' · годы ручной карточки ' + manual.years.join(','));
+  await ctx2.close();
 }
 
 /* ------------------------------------------------------------------ итог */

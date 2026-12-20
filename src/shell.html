@@ -3,9 +3,10 @@
 <html lang="ru" data-theme="dark">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src http://127.0.0.1:* http://localhost:* https://*; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ФинСпектр · анализ финансового состояния предприятия</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cdefs%3E%3ClinearGradient id='a' x1='0' y1='1' x2='0' y2='0'%3E%3Cstop offset='0' stop-color='%230e5566'/%3E%3Cstop offset='1' stop-color='%2322d3ee'/%3E%3C/linearGradient%3E%3ClinearGradient id='b' x1='0' y1='1' x2='0' y2='0'%3E%3Cstop offset='0' stop-color='%234a6614'/%3E%3Cstop offset='1' stop-color='%23a8e63a'/%3E%3C/linearGradient%3E%3ClinearGradient id='c' x1='0' y1='1' x2='0' y2='0'%3E%3Cstop offset='0' stop-color='%234b3a8f'/%3E%3Cstop offset='1' stop-color='%23a78bfa'/%3E%3C/linearGradient%3E%3ClinearGradient id='s' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0' stop-color='%2322d3ee'/%3E%3Cstop offset='.5' stop-color='%23a8e63a'/%3E%3Cstop offset='1' stop-color='%23a78bfa'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='.6' y='.6' width='14.8' height='14.8' rx='3.2' fill='%23080d1a'/%3E%3Crect x='3.2' y='8.9' width='2.16' height='2.94' rx='.5' fill='url(%23a)'/%3E%3Crect x='6.4' y='7.1' width='2.16' height='4.74' rx='.5' fill='url(%23b)'/%3E%3Crect x='9.6' y='5.4' width='2.16' height='6.44' rx='.5' fill='url(%23c)'/%3E%3Crect x='2.7' y='12.1' width='10.6' height='.56' rx='.28' fill='url(%23s)'/%3E%3C/svg%3E">
 <meta name="description" content="ФинСпектр — рабочее место финансового аналитика: 63 коэффициента, 10 моделей банкротства, сценарии «что если», отчёт в Word за один клик.">
 <style>{{CSS}}</style>
 </head>
@@ -18,7 +19,7 @@
 </div>
 
 <header class="nav">
-  <button class="icon-btn mobile-only" data-act="toggle-sidebar" aria-label="Список компаний">
+  <button class="icon-btn mobile-only" data-act="toggle-sidebar" aria-label="Список компаний" aria-expanded="false" aria-controls="sidebar">
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4h12M2 8h12M2 12h12"/></svg>
   </button>
   <div class="brand">
@@ -29,12 +30,21 @@
   </div>
   <nav class="nav-tabs" id="navTabs" role="tablist" aria-label="Разделы рабочего места"></nav>
   <div class="nav-spacer"></div>
+  <div class="hist" id="hist">
+    <button class="icon-btn" id="histUndo" data-act="hist" data-kind="undo" aria-haspopup="menu" aria-expanded="false" aria-label="История действий: отменить последнее" title="История: отменить · Ctrl+Z">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5h6.2a3.3 3.3 0 1 1 0 6.6H6.4"/><path d="M6 4.8 3.2 7.5 6 10.2"/></svg>
+    </button>
+    <button class="icon-btn" id="histRedo" data-act="hist" data-kind="redo" aria-haspopup="menu" aria-expanded="false" aria-label="История действий: повторить отменённое" title="История: повторить · Ctrl+Shift+Z">
+      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 7.5H6.3a3.3 3.3 0 1 0 0 6.6h3.3"/><path d="M10 4.8l2.8 2.7L10 10.2"/></svg>
+    </button>
+    <div class="hist-pop" id="histPop" role="menu" aria-label="История действий" tabindex="-1" hidden></div>
+  </div>
   <button class="nav-search" data-act="cmdk" aria-label="Быстрый поиск">
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="5.2"/><path d="M11 11l4 4" stroke-linecap="round"/></svg>
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.7"/><path d="M10.6 10.6L14 14" stroke-linecap="round"/></svg>
     <span>Поиск и команды</span><kbd>Ctrl K</kbd>
   </button>
-  <button class="icon-btn params-toggle" data-act="toggle-params" aria-label="Параметры анализа">
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4h8M12 4h2M2 8h3M7 8h7M2 12h6M10 12h4"/><circle cx="11" cy="4" r="1.6"/><circle cx="6" cy="8" r="1.6"/><circle cx="9" cy="12" r="1.6"/></svg>
+  <button class="icon-btn params-toggle" data-act="toggle-params" aria-label="Параметры анализа" aria-expanded="true" aria-controls="params">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4h5.5M9.5 2.2v3.6M11.5 4h2.5M2 8h3M7 6.2v3.6M9 8h5M2 12h4M8.5 10.2v3.6M10.5 12h3.5"/></svg>
   </button>
   <button class="icon-btn" id="themeBtn" data-act="theme" data-t="toggle" aria-label="Сменить тему"></button>
   <button class="btn primary new-co-btn" data-act="new-co" aria-label="Новая компания" title="Новая компания">
@@ -48,7 +58,7 @@
     <div class="side-head">
       <div class="side-title"><h2>Портфель компаний</h2><span id="coCount" style="font:600 11px/1 var(--mono);color:var(--dim)"></span></div>
       <div class="field">
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="5.2"/><path d="M11 11l4 4" stroke-linecap="round"/></svg>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.7"/><path d="M10.6 10.6L14 14" stroke-linecap="round"/></svg>
         <input id="sideSearch" placeholder="Название, ИНН, тег, регион…" aria-label="Поиск компании">
       </div>
       <div class="chips" id="filterChips">
@@ -75,14 +85,26 @@
     <div id="bulkBar"></div>
     <div class="co-list" id="coList"></div>
     <div class="side-foot">
-      <button class="btn sm primary" data-act="new-co" style="flex:1">+ Компания</button>
-      <button class="btn sm ghost" data-act="import-json" title="Загрузить проект JSON">Проект</button>
+      <div class="save-state" id="saveState" data-state="idle" role="status" aria-live="polite">
+        <span class="ss-dot" aria-hidden="true"></span><span id="saveStateText">Сохранено</span>
+      </div>
+      <div class="side-btns">
+        <button class="btn sm primary" data-act="new-co" style="flex:1">+ Компания</button>
+        <button class="btn sm ghost" data-act="import-json" title="Загрузить проект JSON">Проект</button>
+      </div>
     </div>
   </aside>
 
   <main class="work" id="workRoot">
     <div class="mobile-tabs" id="mobileTabs"></div>
     <div id="work"></div>
+    <button class="report-fab" id="reportFab" data-act="report-fab" hidden aria-haspopup="menu" aria-expanded="false" aria-controls="reportFabMenu" aria-label="Навигация по отчёту" title="Содержание или начало отчёта">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="3.4" cy="4.6" r=".9" fill="currentColor" stroke="none"/><circle cx="3.4" cy="8" r=".9" fill="currentColor" stroke="none"/><circle cx="3.4" cy="11.4" r=".9" fill="currentColor" stroke="none"/><path d="M6.4 4.6h7M6.4 8h7M6.4 11.4h7"/></svg>
+    </button>
+    <div class="report-fab-menu" id="reportFabMenu" role="menu" aria-label="Навигация по отчёту" hidden>
+      <button role="menuitem" data-act="toc-open"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="3.4" cy="4.6" r=".9" fill="currentColor" stroke="none"/><circle cx="3.4" cy="8" r=".9" fill="currentColor" stroke="none"/><circle cx="3.4" cy="11.4" r=".9" fill="currentColor" stroke="none"/><path d="M6.4 4.6h7M6.4 8h7M6.4 11.4h7"/></svg>К содержанию</button>
+      <button role="menuitem" data-act="report-top"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V4"/><path d="M4 7.5 8 3.5l4 4"/></svg>Наверх</button>
+    </div>
   </main>
 
   <aside class="params" id="params" aria-label="Параметры анализа"><div id="paramsBody"></div></aside>
@@ -90,11 +112,11 @@
 
 <div class="scrim" id="scrim"></div>
 
-<aside class="drawer" id="drawer" aria-label="Карточка компании">
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Карточка компании" inert>
   <div class="drawer-head">
     <div><h3 id="drawerTitle" style="font-size:17px"></h3><div id="drawerSub" style="font-size:11.5px;color:var(--muted);font-family:var(--mono);margin-top:3px"></div></div>
     <button class="icon-btn" data-act="close" aria-label="Закрыть">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>
     </button>
   </div>
   <div class="drawer-body" id="drawerBody"></div>
@@ -107,11 +129,11 @@
   <div class="modal-foot" id="modalFoot"></div>
 </div>
 
-<div class="cmdk" id="cmdk" role="dialog" aria-label="Быстрый поиск">
+<div class="cmdk" id="cmdk" role="dialog" aria-modal="true" aria-label="Быстрый поиск">
   <div class="cmdk-input">
-    <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" style="color:var(--brand)"><circle cx="7" cy="7" r="5.2"/><path d="M11 11l4 4" stroke-linecap="round"/></svg>
+    <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" style="color:var(--brand)"><circle cx="7" cy="7" r="4.7"/><path d="M10.6 10.6L14 14" stroke-linecap="round"/></svg>
     <input id="cmdkInput" placeholder="Компания, показатель или команда…" aria-label="Строка поиска">
-    <kbd style="font:600 10px/1 var(--mono);padding:4px 6px;border:1px solid var(--line-2);border-radius:6px;color:var(--dim)">ESC</kbd>
+    <kbd style="font:600 10px/1 var(--mono);padding:4px 6px;border:1px solid var(--line-2);border-radius:var(--r-s);color:var(--dim)">ESC</kbd>
   </div>
   <div class="cmdk-list" id="cmdkList"></div>
 </div>
@@ -134,6 +156,7 @@
 <script>{{SCENARIO}}</script>
 <script>{{ASSISTANT}}</script>
 <script>{{LIB}}</script>
+<script>{{CELLMATH}}</script>
 <script>{{APP}}</script>
 </body>
 </html>

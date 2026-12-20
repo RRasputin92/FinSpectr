@@ -94,6 +94,42 @@ test('xlsx: inlineStr, сущности XML и пропущенные ячейк
   assert.equal(rows[4][3], '5', 'значение осталось в колонке D');
 });
 
+test('xlsx: пустая строка <si/> не сдвигает остальные строки книги', async () => {
+  // Выгрузка ФНС держит в таблице строк пустые записи; раньше они выпадали,
+  // и все тексты после них читались со сдвигом — кодов строк в книге не было.
+  const strings = `<?xml version="1.0" encoding="UTF-8"?>
+<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="3" uniqueCount="3">
+<si/><si><t>Код</t></si><si><t>1150</t></si>
+</sst>`;
+  const sheet = `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+<row r="1"><c r="A1" t="s"><v>1</v></c><c r="B1" t="s"><v>2</v></c></row>
+</sheetData></worksheet>`;
+  const book = makeZip([
+    { name: 'xl/workbook.xml', data: '<workbook/>' },
+    { name: 'xl/sharedStrings.xml', data: strings },
+    { name: 'xl/worksheets/sheet1.xml', data: sheet }
+  ], true);
+  assert.deepEqual(await L.parseXlsx(book), [['Код', '1150']]);
+});
+
+test('xlsx: богатая ячейка inlineStr со сноской и самозакрытыми тегами', async () => {
+  // Так выгружает ФНС: текст лежит кусками <r>, а в оформлении есть <rFont .../>
+  // и <color ... />. Раньше ячейка обрывалась на первом "/>" и текст терялся.
+  const sheet = `<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+<row r="1"><c r="A1" s="2" t="inlineStr"></c><c r="B1" s="2" t="inlineStr"><is><r><rPr><rFont val="Times New Roman"/><color rgb="000000" /><sz val="12.0" /></rPr><t xml:space="preserve">На 31 декабря 2025 г.</t></r><r><rPr><vertAlign val="superscript" /></rPr><t xml:space="preserve">2</t></r></is></c><c r="C1"><v>0</v></c></row>
+<row r="2"><c r="B2" s="6" t="inlineStr"><is><r><rPr><rFont val="Times New Roman"/><color rgb="000000" /></rPr><t xml:space="preserve">ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ &quot;КЛЕРК. РУ&quot;</t></r></is></c></row>
+</sheetData></worksheet>`;
+  const book = makeZip([
+    { name: 'xl/workbook.xml', data: '<workbook/>' },
+    { name: 'xl/worksheets/sheet1.xml', data: sheet }
+  ], true);
+  const rows = await L.parseXlsx(book);
+  assert.deepEqual(rows[0], ['', 'На 31 декабря 2025 г.2', '0']);
+  assert.equal(rows[1][1], 'ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "КЛЕРК. РУ"');
+});
+
 test('xlsx: не архив — понятная ошибка', async () => {
   await assert.rejects(() => L.parseXlsx(Buffer.from('PK-нет, обычный текст')), /ZIP/);
 });
@@ -133,7 +169,12 @@ test('отчётность ФНС: реквизиты, годы и коды ст
       name: 'Сведения об организации',
       rows: [
         ['', '', 'Полное наименование юридического лица', '', 'ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "КЛЕРК. РУ"'],
-        ['', '', 'ИНН', '', '2312097520']
+        ['', '', 'ИНН', '', '2312097520'],
+        ['', '', 'КПП', '', '231001001'],
+        ['', '', 'Код по ОКПО', '', '26989563'],
+        ['', '', 'Организационно-правовая форма (по ОКОПФ)', '', '12300 Общества с ограниченной ответственностью'],
+        ['', '', 'Местонахождение (адрес)', '', '350000, Краснодарский край, г. Краснодар, ул. Красноармейская, д. 55/1'],
+        ['', '', 'Единица измерения', '', 'Тыс. руб.']
       ]
     },
     {
@@ -159,6 +200,12 @@ test('отчётность ФНС: реквизиты, годы и коды ст
   assert.deepEqual(rep.years, [2023, 2024, 2025]);
   assert.equal(rep.meta.inn, '2312097520');
   assert.match(rep.meta.name, /КЛЕРК/);
+  assert.equal(rep.meta.kpp, '231001001');
+  assert.equal(rep.meta.okpo, '26989563');
+  assert.equal(rep.meta.form, 'ООО', 'ОКОПФ переводится в форму карточки');
+  assert.equal(rep.meta.region, 'Краснодарский край', 'регион берётся из адреса');
+  assert.match(rep.meta.address, /Красноармейская/);
+  assert.equal(rep.meta.scale, 1000, 'единица измерения — множитель к рублям');
   assert.equal(rep.codes['1170'][2025], 20317, 'пробелы в числе убраны');
   assert.equal(rep.codes['1170'][2024], 21867);
   assert.equal(rep.codes['1170'][2023], 18110);

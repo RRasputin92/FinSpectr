@@ -235,18 +235,33 @@
 
   /* ------------------------------------------------------- интегральный рейтинг */
   const GROUP_WEIGHTS = DATA.GROUP_WEIGHTS;
-  // Ниже этого покрытия весов класс считается предварительным: из балла
-  // выпала целая группа — измерение, а не отдельный коэффициент.
+  // Ниже этого покрытия класс считается предварительным: из балла выпала
+  // целая группа (измерение, а не отдельный коэффициент) либо внутри групп
+  // посчитана лишь часть коэффициентов.
   const COVERAGE_MIN = 0.9;
   function scoreGroups(ratioRows, params) {
     const w = params.weights || GROUP_WEIGHTS;
     const res = {};
-    let weightTotal = 0;
+    let weightTotal = 0, ratioAcc = 0;
     Object.keys(G).forEach(function (g) {
-      const rows = ratioRows.filter(r => r.grp === g && r.status !== 'na' && r.health !== null);
+      const all = ratioRows.filter(r => r.grp === g);
+      const rows = all.filter(r => r.status !== 'na' && r.health !== null);
       const v = rows.length ? rows.reduce((s, r) => s + r.health, 0) / rows.length : null;
-      res[g] = { value: v, weight: num(w[g]), count: rows.length };
-      weightTotal += num(w[g]);
+      const weight = num(w[g]);
+      // Пропуском считается только коэффициент, отмеченный partial, — тот,
+      // которому не хватило заполненных строк. Коэффициент, не считающийся
+      // при полных данных (Долг/EBITDA при EBITDA ≤ 0 и т. п.), полноту
+      // базы не уменьшает: строки для него есть, формула не применима.
+      const complete = all.filter(r => !r.partial);
+      // Группа попадает в базу, даже если из её коэффициентов посчитан один:
+      // поэтому рядом с долей весов считаем и долю коэффициентов внутри группы.
+      res[g] = {
+        value: v, weight: weight, count: rows.length, total: all.length,
+        complete: complete.length,
+        ratioCoverage: all.length ? complete.length / all.length : 0
+      };
+      weightTotal += weight;
+      ratioAcc += weight * res[g].ratioCoverage;
     });
     let tw = 0, acc = 0;
     Object.keys(res).forEach(function (g) { if (res[g].value !== null) { tw += res[g].weight; acc += res[g].value * res[g].weight; } });
@@ -256,7 +271,11 @@
     return {
       groups: res, total: Math.round(total * 100),
       weightUsed: tw, weightTotal: weightTotal,
-      coverage: weightTotal > 0 ? tw / weightTotal : 0
+      coverage: weightTotal > 0 ? tw / weightTotal : 0,
+      // Взвешенная по группам доля посчитанных коэффициентов: группа с одним
+      // коэффициентом из шести весит в базе целиком, и без этого числа
+      // покрытие оставалось бы 100 %.
+      ratioCoverage: weightTotal > 0 ? ratioAcc / weightTotal : 0
     };
   }
   function ratingOf(score) {
@@ -360,20 +379,21 @@
   /* ------------------------------------------------------------- главный API */
   /** Строки коэффициентов: значения по годам, норматив, статус, здоровье.
       Чистая функция — зависит только от контекстов, параметров и отрасли. */
-  function ratioRows(ctxs, prm, industryId) {
+  function ratioRows(ctxs, prm, industryId, idx) {
+    const li = (idx === undefined || idx === null || idx < 0 || idx >= ctxs.length) ? ctxs.length - 1 : idx;
     return RATIOS.map(function (r) {
       const norm = normFor(r, prm, industryId);
       const values = ctxs.map(c => { let v; try { v = r.f(c, ctxs); } catch (e) { v = null; } return (v === null || !isFinite(v)) ? null : v; });
       // Пропуски считаются и по каждому году: в таблице видно, где значение
       // опирается на незаполненные строки, а не только в отчётном году.
       const missingYears = ctxs.map((c, i) => COMP.missingFor(COMP.NEEDS[r.id], c.presence, i > 0 ? ctxs[i - 1].presence : null));
-      const miss = missingYears[missingYears.length - 1];
+      const miss = missingYears[li];
       const partial = miss.length > 0;
-      const v = values[values.length - 1];
+      const v = values[li];
       // Неполный коэффициент не получает оценку: значение остаётся справочным,
       // но не влияет на группу, балл и рейтинг.
       const st = partial ? 'na' : statusOf(v, norm, r.dir, r.allowNeg);
-      const prevV = values.length > 1 ? values[values.length - 2] : null;
+      const prevV = li > 0 ? values[li - 1] : null;
       const delta = (v !== null && prevV !== null) ? v - prevV : null;
       const bm = (IND_BY_ID[industryId] && IND_BY_ID[industryId].bm[r.id] !== undefined) ? IND_BY_ID[industryId].bm[r.id] : null;
       return {
@@ -397,19 +417,55 @@
     if (!dn.partial) riskVotes.push(dn);
     const riskAvg = riskVotes.length ? riskVotes.reduce((s, m) => s + m.zone, 0) / riskVotes.length : null;
     // Без полных голосов риск-компонента не участвует: балл равен оценке групп.
-    let adjusted = riskAvg === null
-      ? sc.total
-      : clamp(Math.round(sc.total * 0.8 + (riskAvg / 2) * 100 * 0.2), 0, 100);
-    if (last.E <= 0) adjusted = Math.min(adjusted, 22);          // отрицательные чистые активы
-    else if (last.np < 0) adjusted = Math.min(adjusted, 48);     // убыток отчётного года
-    if (last.A <= 0) adjusted = 0;
+    const riskPart = riskAvg === null ? null : (riskAvg / 2) * 100 * 0.2;
+    // Перевод оценки групп в балл — одна формула для балла и обеих границ
+    // диапазона: округление суммы групп до смешивания, иначе на полной базе
+    // диапазон расходился бы с баллом на пункт.
+    const mix = function (pts) {
+      const p = Math.round(pts);
+      return riskPart === null ? p : clamp(Math.round(p * 0.8 + riskPart), 0, 100);
+    };
+    // Потолок (нет активов / нет капитала / убыток) ограничивает и балл,
+    // и верхнюю границу диапазона; нижнюю он не поднимает.
+    const cap = last.A <= 0 ? 0 : last.E <= 0 ? 22 : last.np < 0 ? 48 : 100;
+    const adjusted = Math.min(mix(sc.total), cap);
     const rating = ratingOf(adjusted);
-    // Класс на неполной базе — предварительный: выпала целая группа весов.
-    const provisional = sc.coverage < COVERAGE_MIN;
+    // Класс на неполной базе — предварительный: выпала целая группа весов
+    // или внутри групп оценена лишь часть коэффициентов.
+    const provisional = sc.coverage < COVERAGE_MIN || sc.ratioCoverage < COVERAGE_MIN;
+    // Диапазон балла: незаполненные данные могли бы дать от 0 до 100, поэтому
+    // группа с долей r посчитанных коэффициентов даёт интервал
+    // [v·r, v·r + 100·(1−r)], а выпавшая — [0, 100]. Балл и класс не меняются:
+    // диапазон лишь показывает, насколько вывод зависит от базы.
+    let loG = 0, hiG = 0;
+    Object.keys(sc.groups).forEach(function (g) {
+      const x = sc.groups[g], w = x.weight;
+      if (x.value === null) { hiG += w * 100; return; }
+      const r = x.total ? x.complete / x.total : 0;
+      loG += w * x.value * 100 * r;
+      hiG += w * (x.value * 100 * r + 100 * (1 - r));
+    });
+    const wSum = sc.weightTotal || 1;
+    const rawHigh = mix(hiG / wSum);
+    // Балл обязан лежать внутри границ: так округление и потолок не могут
+    // вывести его за них, а на полной базе диапазон — точка. capped — потолок
+    // срезал верхнюю границу: по нему отличаем схлопнутый диапазон
+    // предварительного класса от полной базы.
+    const band = {
+      low: Math.min(mix(loG / wSum), adjusted),
+      high: Math.max(Math.min(rawHigh, cap), adjusted),
+      capped: rawHigh > cap,
+      provisional: provisional
+    };
     const droppedGroups = Object.keys(sc.groups).filter(g => sc.groups[g].value === null).map(g => G[g].name);
+    // Группы, попавшие в базу, но не целиком: «3 из 6 коэффициентов».
+    const sparseGroups = Object.keys(sc.groups)
+      .filter(g => sc.groups[g].value !== null && sc.groups[g].complete < sc.groups[g].total)
+      .map(g => ({ name: G[g].name, count: sc.groups[g].complete, total: sc.groups[g].total, weight: sc.groups[g].weight }));
     return {
       models: ms, donor: dn, score: sc, ratingScore: adjusted, rating: rating,
-      coverage: sc.coverage, provisional: provisional, droppedGroups: droppedGroups,
+      coverage: sc.coverage, ratioCoverage: sc.ratioCoverage,
+      provisional: provisional, band: band, droppedGroups: droppedGroups, sparseGroups: sparseGroups,
       votes: riskVotes.length, votesTotal: ms.filter(m => m.kind !== 'beaver').length + 1
     };
   }
@@ -465,17 +521,21 @@
     return { checks: checks, golden: gr };
   }
 
-  function analyze(company, params) {
+  function analyze(company, params, idx) {
     const prm = params || defaultParams();
     const ctxs = company.years.map((y, i) => makeCtx(company, i, prm));
-    const last = ctxs[ctxs.length - 1];
+    // Отчётный год задаётся отдельно от истории: выбранный год становится
+    // текущим, а остальные годы остаются в контекстах целиком. Раньше «текущим»
+    // был последний год, поэтому выбор года обрезал все поздние годы.
+    const li = (idx === undefined || idx === null || idx < 0 || idx >= ctxs.length) ? ctxs.length - 1 : idx;
+    const last = ctxs[li];
     const industryId = company.industry;
 
-    const rows = ratioRows(ctxs, prm, industryId);
+    const rows = ratioRows(ctxs, prm, industryId, li);
     const byId = {}; rows.forEach(r => byId[r.id] = r);
-    const completeness = COMP.summary(ctxs.map(c => c.presence), rows);
+    const completeness = COMP.summary(ctxs.map(c => c.presence), rows, li);
     // Полнота предыдущего года нужна средним, разложению ROE и моделям с динамикой.
-    const prevPresence = ctxs.length > 1 ? ctxs[ctxs.length - 2].presence : null;
+    const prevPresence = li > 0 ? ctxs[li - 1].presence : null;
     // Разложение ROE считается один раз: тот же объект уходит и в выводы.
     const dup = dupont(last, prevPresence);
 
@@ -485,10 +545,12 @@
     const integrity = integrityChecks(last, completeness);
     const checks = integrity.checks, gr = integrity.golden;
     return {
-      company: company, params: prm, ctxs: ctxs, last: last, rows: rows, byId: byId,
+      company: company, params: prm, ctxs: ctxs, last: last, lastIdx: li, rows: rows, byId: byId,
       completeness: completeness,
       models: ms, donor: dn, score: sc, rating: rating, ratingScore: adjusted,
-      weightCoverage: risk.coverage, ratingProvisional: risk.provisional, ratingDroppedGroups: risk.droppedGroups,
+      weightCoverage: risk.coverage, ratingRatioCoverage: risk.ratioCoverage,
+      ratingProvisional: risk.provisional, ratingBand: risk.band,
+      ratingDroppedGroups: risk.droppedGroups, ratingSparseGroups: risk.sparseGroups,
       riskVotes: risk.votes, riskVotesTotal: risk.votesTotal,
       vertical: vertical(ctxs),
       horizontal: horizontal(ctxs, ['1600', '1100', '1200', '1300', '1400', '1500', '2110', '2100', '2200', '2300', '2400']),
@@ -515,6 +577,16 @@
   }
   function rv(rows, id, dec) { const r = rows.find(x => x.id === id); return r ? fmtNum(r.value, dec === undefined ? 2 : dec) : '—'; }
 
+  /** Почему база неполная: выпавшие группы и группы, оценённые частично. */
+  function coverageGaps(droppedGroups, sparseGroups) {
+    const parts = [];
+    if (droppedGroups && droppedGroups.length) parts.push('не оценены: ' + droppedGroups.join(', '));
+    if (sparseGroups && sparseGroups.length) {
+      parts.push('неполные группы: ' + sparseGroups.map(g => g.name + ' (' + g.count + ' из ' + g.total + ')').join(', '));
+    }
+    return parts.length ? parts.join('; ') : 'не хватает коэффициентов';
+  }
+
   function conclusions(rows, ms, dn, rating, score, last, d, prm, company, risk) {
     const out = [];
     const by = {}; rows.forEach(r => by[r.id] = r);
@@ -531,8 +603,11 @@
         ms.filter(m => m.zone === 0 && !m.partial).length + ' указывают на высокий риск, ' +
         ms.filter(m => m.zone === 2 && !m.partial).length + ' — на низкий.' +
         (ms.filter(m => m.partial).length ? ' ' + ms.filter(m => m.partial).length + ' моделей без оценки: не заполнены строки.' : '') +
-        ' База рейтинга — ' + Math.round(risk.coverage * 100) + ' % весов групп' +
-        (risk.provisional ? ': не оценены ' + risk.droppedGroups.join(', ') + ', поэтому класс предварительный.' : '.'),
+        ' База рейтинга — ' + Math.round(risk.coverage * 100) + ' % весов групп, оценено ' +
+        Math.round(risk.ratioCoverage * 100) + ' % коэффициентов' +
+        (risk.provisional
+          ? ': класс предварительный — ' + coverageGaps(risk.droppedGroups, risk.sparseGroups) + '.'
+          : '.'),
       tone: rating.zone === 2 ? 'good' : rating.zone === 1 ? 'warn' : 'bad'
     });
 
@@ -624,16 +699,17 @@
   /* ----------------------------------------- экономический анализ */
   /** Экономические показатели по годам: значения, изменение за год.
       Чистая функция контекстов — коэффициенты и модели не затрагивает. */
-  function economicRows(ctxs) {
-    const lastPres = ctxs[ctxs.length - 1].presence;
-    const prevPres = ctxs.length > 1 ? ctxs[ctxs.length - 2].presence : null;
+  function economicRows(ctxs, idx) {
+    const li = (idx === undefined || idx === null || idx < 0 || idx >= ctxs.length) ? ctxs.length - 1 : idx;
+    const lastPres = ctxs[li].presence;
+    const prevPres = li > 0 ? ctxs[li - 1].presence : null;
     return ECON_ROWS.map(function (r) {
       const values = ctxs.map(function (c) {
         let v; try { v = r.f(c, ctxs); } catch (e) { v = null; }
         return (v === null || !isFinite(v)) ? null : v;
       });
-      const value = values[values.length - 1];
-      const prev = values.length > 1 ? values[values.length - 2] : null;
+      const value = values[li];
+      const prev = li > 0 ? values[li - 1] : null;
       // Показатель, считанный по пропущенным строкам, — справочный.
       const missing = COMP.missingFor(r.need, lastPres, prevPres);
       return {
@@ -650,12 +726,12 @@
       числа РСБУ и результаты Модулей 1–2 остаются неизменными. */
   function managementKpis(a) {
     const econ = {};
-    economicRows(a.ctxs).forEach(function (r) { econ[r.id] = r; });
+    economicRows(a.ctxs, a.lastIdx).forEach(function (r) { econ[r.id] = r; });
     const rows = MGMT.MGMT_KPIS.map(function (d) {
       const src = d.source.kind === 'ratio' ? a.byId[d.source.id] : econ[d.source.id];
       const values = src ? src.values : [];
       const value = src ? src.value : null;
-      const prev = values.length > 1 ? values[values.length - 2] : null;
+      const prev = (a.lastIdx || 0) > 0 ? values[a.lastIdx - 1] : null;
       const norm = d.target.slice();
       // KPI, опирающийся на пропущенные строки, не получает светофор.
       const partial = !!(src && src.partial);
@@ -733,6 +809,11 @@
       id: (typeof raw.id === 'string' && raw.id) ? raw.id : fallbackId,
       name: String(raw.name == null ? '' : raw.name).trim() || 'Без названия',
       inn: String(raw.inn == null ? '' : raw.inn).replace(/\s/g, ''),
+      kpp: String(raw.kpp == null ? '' : raw.kpp).replace(/\s/g, ''),
+      ogrn: String(raw.ogrn == null ? '' : raw.ogrn).replace(/\s/g, ''),
+      okpo: String(raw.okpo == null ? '' : raw.okpo).replace(/\s/g, ''),
+      okved: String(raw.okved == null ? '' : raw.okved).trim(),
+      address: String(raw.address == null ? '' : raw.address).trim(),
       industry: IND_BY_ID[raw.industry] ? raw.industry : INDUSTRIES[0].id,
       region: String(raw.region == null ? '' : raw.region),
       form: String(raw.form == null ? '' : raw.form) || 'ООО',
@@ -809,29 +890,75 @@
     const delim = csvDelimiter(lines[0]);
     return { head: splitCsvLine(lines[0], delim).map(s => s.trim()), rows: lines.slice(1).map(ln => splitCsvLine(ln, delim)) };
   }
-  // Запись таблицы отчётности в компанию: строка 1 — заголовок с годами, колонка 1 —
-  // код строки (1150, x_amort…). Пустые и нечисловые ячейки пропускаются.
-  function statementRows(company, head, rows) {
-    const yearCols = head.map((v, i) => ({ y: parseInt(v, 10), i: i })).filter(o => /^\d{4}$/.test(String(o.y)));
+  // План импорта: что именно запишется, без изменения компании. Тот же проход,
+  // что и у записи, поэтому предпросмотр и импорт не могут разойтись.
+  // Незнакомые коды и пустые ячейки считаются, а не теряются молча.
+  // Годы в заголовке в свободной форме: «2024», «2024 год», «на 31.12.2024».
+  // Берём последний год из подписи, чтобы дата 31.12.2024 не читалась как 2031.
+  function yearColumns(head) {
+    const out = [];
+    (head || []).forEach(function (v, i) {
+      const m = String(v == null ? '' : v).match(/(?:19|20)\d{2}/g);
+      if (m) out.push({ y: parseInt(m[m.length - 1], 10), i: i });
+    });
+    return out;
+  }
+  function planStatement(company, head, rows, opts) {
+    const o = opts || {};
+    const scale = isFinite(o.scale) && o.scale > 0 ? o.scale : 1;
+    const yearCols = yearColumns(head);
     if (!yearCols.length) throw new Error('В заголовке не найдены колонки с годами (например 2023;2024)');
-    let count = 0;
+    const byYear = {};
+    company.years.forEach(y => { byYear[y.year] = y; });
+    const plan = {
+      years: yearCols.map(yc => ({ year: yc.y, exists: !!byYear[yc.y] })),
+      cells: [], unknown: [], rowsRead: rows.length, rowsRecognized: 0, emptyCells: 0
+    };
+    const seenUnknown = {};
     rows.forEach(function (cells) {
       const code = String(cells[0] || '').trim();
       const isExtra = code.slice(0, 2) === 'x_';           // x_amort, x_headcount…
       const key = isExtra ? code.slice(2) : code;
       const knownExtra = isExtra && EXTRAS.some(x => x.key === key);
-      if (!knownExtra && !(LINE_BY_CODE[key] && LINE_BY_CODE[key].input)) return;
+      if (!knownExtra && !(LINE_BY_CODE[key] && LINE_BY_CODE[key].input)) {
+        if (code && !seenUnknown[code]) { seenUnknown[code] = 1; plan.unknown.push(code); }
+        return;
+      }
+      plan.rowsRecognized++;
       yearCols.forEach(function (yc) {
-        let y = company.years.find(v => v.year === yc.y);
-        if (!y) { y = { year: yc.y, data: {}, extra: {} }; company.years.push(y); company.years.sort((a, b) => a.year - b.year); }
         const raw = String(cells[yc.i] === undefined ? '' : cells[yc.i]).replace(/\s/g, '').replace(',', '.');
-        const val = parseFloat(raw);
-        if (raw === '' || !isFinite(val)) return;
-        if (isExtra) y.extra[key] = val; else y.data[key] = val;
-        count++;
+        const val = parseFloat(raw) * scale;
+        if (raw === '' || !isFinite(val)) { plan.emptyCells++; return; }
+        const y = byYear[yc.y];
+        const bag = y ? (isExtra ? (y.extra || {}) : y.data) : null;
+        plan.cells.push({
+          year: yc.y, key: key, field: isExtra ? 'extra' : 'code', val: val,
+          before: bag ? bag[key] : undefined
+        });
       });
     });
-    return count;
+    if (Array.isArray(o.years)) plan.cells = plan.cells.filter(c => o.years.indexOf(c.year) >= 0);
+    plan.changed = plan.cells.filter(c => c.before !== c.val);
+    plan.added = plan.changed.filter(c => c.before === undefined || c.before === null).length;
+    plan.overwritten = plan.changed.length - plan.added;
+    plan.same = plan.cells.length - plan.changed.length;
+    return plan;
+  }
+  function applyStatementPlan(company, plan) {
+    const byYear = {};
+    company.years.forEach(y => { byYear[y.year] = y; });
+    plan.cells.forEach(function (c) {
+      let y = byYear[c.year];
+      if (!y) { y = byYear[c.year] = { year: c.year, data: {}, extra: {} }; company.years.push(y); }
+      if (c.field === 'extra') { y.extra = y.extra || {}; y.extra[c.key] = c.val; } else y.data[c.key] = c.val;
+    });
+    company.years.sort((a, b) => a.year - b.year);
+    return plan.cells.length;
+  }
+  // Запись таблицы отчётности в компанию: строка 1 — заголовок с годами, колонка 1 —
+  // код строки (1150, x_amort…). Пустые и нечисловые ячейки пропускаются.
+  function statementRows(company, head, rows) {
+    return applyStatementPlan(company, planStatement(company, head, rows));
   }
 
   /* --------------------------------------------------------------- экспорт */
@@ -848,7 +975,64 @@
     lines.push('');
     lines.push('Модель;Значение;Зона');
     analysis.models.forEach(m => lines.push(['"' + m.name + '"', fmtNum(m.value, 3).replace(/\s/g, ''), '"' + m.label + '"'].join(';')));
+    // Балл выгружается с базой: сравнивать рейтинги с разной базой нельзя,
+    // а класс на неполных данных — предварительный.
+    lines.push('');
+    // Хвост блока — как в массовой сводке: «База весов, %; Диапазон балла;
+    // Класс рейтинга». Имена и порядок колонок совпадают, значения тоже:
+    // диапазон форматирует одна функция bandText.
+    lines.push('Рейтинг;Балл;Код;Оценка;База весов, %;База коэффициентов, %;Диапазон балла;Класс рейтинга');
+    lines.push(['Интегральный рейтинг', analysis.ratingScore, analysis.rating.code, '"' + analysis.rating.label + '"',
+      Math.round(analysis.weightCoverage * 100), Math.round(analysis.ratingRatioCoverage * 100),
+      bandText(analysis.ratingBand),
+      analysis.ratingProvisional ? 'предварительный' : 'итоговый'].join(';'));
     return '\ufeff' + lines.join('\r\n');
+  }
+  // Диапазон балла одной строкой — единственный форматер для интерфейса,
+  // отчёта и выгрузок. У полной базы по умолчанию «—» (CSV): панель
+  // передаёт empty: '', потому что там пустой диапазон не выводится, а бейдж
+  // рядом с баллом — prefix: true, чтобы получить «диапазон 41–48».
+  // point — для сравнения: у компании с полной базой диапазон тоже нужен,
+  // хотя в интерфейсе он схлопнут и не выводится.
+  // Схлопнутый диапазон предварительного класса — не полная база: потолок
+  // фиксирует балл при любом заполнении пропусков, поэтому точка выводится
+  // с пометкой «(потолок)», а не как «—».
+  function bandText(band, opts) {
+    const o = opts || {};
+    if (!band) return '';
+    const pre = o.prefix ? 'диапазон ' : '';
+    if (band.high > band.low) return pre + band.low + '–' + band.high;
+    if (!band.provisional) {
+      if (o.point) return pre + band.low + '–' + band.high;
+      return o.empty === undefined ? '—' : o.empty;
+    }
+    return pre + (band.capped ? band.low + ' (потолок)' : band.low + '–' + band.high);
+  }
+  /* ----------------------------------------------- сравнение двух рейтингов */
+  /** Сопоставимость двух рейтингов: баллы сравниваются напрямую только у
+      итоговых классов. При неполной базе сравниваются диапазоны: пересечение —
+      порядок не определён, непересечение — порядок устойчив, потому что
+      границы не сдвинутся ни при каком заполнении пропусков. */
+  function ratingCompare(a, b) {
+    const x = a.ratingBand, y = b.ratingBand;
+    const full = !a.ratingProvisional && !b.ratingProvisional;
+    const low = Math.max(x.low, y.low), high = Math.min(x.high, y.high);
+    const overlap = low <= high;
+    return {
+      full: full, overlap: overlap,
+      low: overlap ? low : null, high: overlap ? high : null,
+      delta: full ? a.ratingScore - b.ratingScore : null,
+      // 'below' — a ниже b, 'above' — выше; null, если порядок не определён.
+      order: overlap ? null : (x.high < y.low ? 'below' : 'above'),
+      comparable: full || !overlap
+    };
+  }
+  /* База рейтинга одной строкой: доля весов групп и, если она неполна, доля
+     посчитанных коэффициентов. Одна формулировка для панели, отчёта и
+     контекста модели. */
+  function basePct(a) {
+    return Math.round(a.weightCoverage * 100) + ' % весов' +
+      (a.ratingRatioCoverage < 1 ? ' · ' + Math.round(a.ratingRatioCoverage * 100) + ' % коэффициентов' : '');
   }
   function unitLabel(u) { return { x: 'раз', '%': '%', pp: 'п. п.', days: 'дн.', thous: 'тыс. ₽', rub: 'тыс. ₽/чел.', 'мес': 'мес.', 'шт': 'шт.' }[u] || u; }
   function normLabel(norm, dir) {
@@ -875,8 +1059,10 @@
     sanitizeYears: sanitizeYears, sanitizeCompany: sanitizeCompany, sanitizeCompanies: sanitizeCompanies,
     sanitizeCompaniesReport: sanitizeCompaniesReport,
     completeness: COMP, COMPLETENESS: COMP,
-    csvOf: csvOf, statementCsv: statementCsv, readStatementCsv: readStatementCsv, statementRows: statementRows,
-    csvDelimiter: csvDelimiter, splitCsvLine: splitCsvLine,
+    csvOf: csvOf, statementCsv: statementCsv, readStatementCsv: readStatementCsv, statementRows: statementRows, yearColumns: yearColumns,
+    planStatement: planStatement, applyStatementPlan: applyStatementPlan,
+    csvDelimiter: csvDelimiter, splitCsvLine: splitCsvLine, coverageGaps: coverageGaps, bandText: bandText,
+    basePct: basePct, ratingCompare: ratingCompare,
     fmtNum: fmtNum, unitLabel: unitLabel, normLabel: normLabel, num: num, div: div, pct: pct
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

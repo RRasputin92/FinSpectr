@@ -44,6 +44,30 @@ test('buildDocx: шапка идёт первой, до содержимого �
   assert.ok(doc.includes('период 2025'), 'один год — без диапазона');
 });
 
+test('buildDocx: на титуле балл и пометка предварительного класса', async () => {
+  const doc = await docXml([{
+    type: 'title', company: { name: 'Астра-Ритейл', inn: '7701234567' }, years: [2025], date: '25 ноября 2026 г.',
+    score: 96, rating: 'Отличное · AAA', provisional: true, base: '100 % весов · 69 % коэффициентов',
+    band: 'диапазон 72–97'
+  }]);
+  assert.ok(doc.includes('Интегральный рейтинг: 96 / 100 · Отличное · AAA'), 'балл рядом с названием');
+  assert.ok(doc.includes('КЛАСС ПРЕДВАРИТЕЛЬНЫЙ'), 'пометка предварительного класса');
+  assert.ok(doc.includes('100 % весов · 69 % коэффициентов'), 'база рейтинга');
+  assert.ok(doc.includes('диапазон 72–97'), 'границы сравнения балла');
+  assert.ok(doc.includes('w:fill="FBF4E6"'), 'пометка выделена, а не спрятана в тексте');
+});
+
+test('buildDocx: итоговый класс выводится без пометки', async () => {
+  const doc = await docXml([{
+    type: 'title', company: { name: 'Тест' }, years: [2025],
+    score: 90, rating: 'Отличное · AAA', provisional: false, base: '100 % весов'
+  }]);
+  assert.ok(doc.includes('Интегральный рейтинг: 90 / 100'), 'балл на титуле');
+  assert.ok(!doc.includes('ПРЕДВАРИТЕЛЬНЫЙ'), 'без пометки');
+  assert.ok(!doc.includes('диапазон'), 'у итогового класса диапазона нет');
+  assert.ok(!doc.includes('Подробности'), 'без ссылки на раздел полноты');
+});
+
 test('buildDocx: титульный блок без необязательных полей не падает', async () => {
   const doc = await docXml([{ type: 'title', company: {}, years: [] }]);
   assert.ok(doc.includes('Без названия'));

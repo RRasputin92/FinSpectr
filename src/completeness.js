@@ -203,8 +203,9 @@
   }
 
   /** Сводка для активного года: полнота формы, пропуски, покрытие оценками. */
-  function summary(presences, rows) {
-    const last = presences[presences.length - 1];
+  function summary(presences, rows, idx) {
+    const li = (idx === undefined || idx === null || idx < 0 || idx >= presences.length) ? presences.length - 1 : idx;
+    const last = presences[li];
     const critical = missingCritical(last);
     const assessed = (rows || []).filter(r => r.status !== 'na').length;
     const partial = (rows || []).filter(r => r.partial).length;

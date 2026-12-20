@@ -436,6 +436,18 @@ test('статусы и здоровье: пороги 0,2…0,5 / ≥ 0,5', () 
   assert.equal(E.health(0.3, [0.2, 0.5], 'range'), 1);
 });
 
+test('sanitizeCompany сохраняет реквизиты из выгрузки ФНС', () => {
+  const co = E.sanitizeCompany({
+    name: 'Клерк', kpp: '231001001', ogrn: '1022300000000', okpo: '26989563', okved: '62.01',
+    address: '350000, Краснодарский край, г. Краснодар', years: [{ year: 2025, data: { '2110': 100 } }]
+  }, 'x');
+  assert.equal(co.kpp, '231001001');
+  assert.equal(co.ogrn, '1022300000000');
+  assert.equal(co.okpo, '26989563');
+  assert.equal(co.okved, '62.01');
+  assert.match(co.address, /Краснодар/);
+});
+
 test('sanitizeCompaniesReport: выброшенные компании не теряются молча', () => {
   const list = [
     { id: 'ok', name: 'Живая', years: [{ year: 2025, data: { '2110': 100 } }] },

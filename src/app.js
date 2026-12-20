@@ -4,6 +4,7 @@
 (function () {
   'use strict';
   const E = window.FinEngine, L = window.FinLib, FSN = window.FinSensitivity, SCEN = window.FinScenario, ASH = window.FinAssistant;
+  const CM = window.FinCellMath;   // разбор арифметики в ячейке — src/cellmath.js
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.prototype.slice.call((r || document).querySelectorAll(s));
   const h = L.esc, fmt = L.fmt, P = () => L.PAL;
@@ -102,14 +103,18 @@
       search: '', sort: 'rating', filter: 'all', industry: 'all', selected: [],
       savedViews: [], ratioSearch: '', ratioGroup: 'all', ratioStatus: 'all', ratioSort: 'group',
       ratioMode: 'table', ratioOpen: null, stmtSection: 'p1', riskSel: ['altman5', 'taffler', 'irkutsk'],
-      dashRatio: 'ctl', structMode: 'pass', standard: 'rsbu', report: { charts: true, appendix: true, recs: true },
+      dashRatio: 'ctl', structMode: 'pass', standard: 'rsbu', report: { charts: true, appendix: true, recs: true, fact: false },
       mgmtDupont: { margin: 100, turn: 100, lev: 100 }, mgmtForecast: 'sales', mgmtMethod: 'trend', mgmtHorizon: 3
     },
-    undo: [], redo: [], dragId: null, cmdkSel: 0, cmdkItems: []
+    undo: [], redo: [], dragId: null, cmdkSel: 0, cmdkItems: [], trash: []
   };
   S.params.scenario = scDefaults();
   let REV = 0;
   let lastEditedCell = ''; // ключ ячейки, для которой уже взят snapshot
+  let gridAnchor = null;   // начало прямоугольника выделения в формах отчётности
+  // Позиция в формах отчётности — память сеанса, а не данные: в S её не кладём,
+  // поэтому в рабочее место и снимки истории она не попадает.
+  const gridMemory = { field: '', key: '', scrollTop: 0 };
   const memo = new Map();
   // Чувствительность дороже обычного анализа: сетка 5×5 и tornado — это
   // около сорока пересчётов, поэтому результат живёт до смены сценария.
@@ -157,6 +162,14 @@
   const unitText = (v, unit) => v == null || !isFinite(v) ? '—' : unitFmt(v, unit) + ' ' + L.unitName(unit, units());
   const signedFmt = (v, unit) => v == null || !isFinite(v) ? '—' : (v > 0 ? '+' : '') + unitFmt(v, unit);
   const signedMoney = v => (v > 0 ? '+' : '') + money(v);
+  // Прошлый год строки — только для подсказки: число или null (нет года/значения).
+  function prevNumber(c, yi, field, key) {
+    const y = yi > 0 ? c.years[yi - 1] : null;
+    const raw = y ? (field === 'code' ? y.data[key] : (y.extra || {})[key]) : undefined;
+    return raw === undefined || raw === null || raw === '' || !isFinite(Number(raw)) ? null : Number(raw);
+  }
+  // Подсказка в текущих единицах: текст для placeholder и title, не данные.
+  const prevHint = v => (v === null ? '' : money(v));
   const clone = o => JSON.parse(JSON.stringify(o));
 
   function snapshot(label) {
@@ -165,39 +178,142 @@
     if (S.undo.length > 40) S.undo.shift();
     S.redo.length = 0;
   }
-  function undo() {
-    if (!S.undo.length) return toast('Нечего отменять', 'info');
+  // quiet — шаг истории без тоста: переход по списку сам покажет итог.
+  function undo(quiet) {
+    if (!S.undo.length) return quiet || toast('Нечего отменять', 'info');
     const st = S.undo.pop();
     S.redo.push({ label: st.label, companies: clone(S.companies), activeId: S.activeId, yearIdx: S.yearIdx, params: clone(S.params) });
     S.companies = st.companies; S.activeId = st.activeId; S.yearIdx = st.yearIdx;
     if (st.params) S.params = st.params;
     lastEditedCell = '';
-    REV++; save(); render(); toast('Отменено: ' + st.label, 'good');
+    REV++; save(); render(); if (!quiet) toast('Отменено: ' + st.label, 'good');
   }
-  function redo() {
-    if (!S.redo.length) return toast('Нечего повторять', 'info');
+  function redo(quiet) {
+    if (!S.redo.length) return quiet || toast('Нечего повторять', 'info');
     const st = S.redo.pop();
     S.undo.push({ label: st.label, companies: clone(S.companies), activeId: S.activeId, yearIdx: S.yearIdx, params: clone(S.params) });
     S.companies = st.companies; S.activeId = st.activeId; S.yearIdx = st.yearIdx;
     if (st.params) S.params = st.params;
     lastEditedCell = '';
-    REV++; save(); render(); toast('Повторено: ' + st.label, 'good');
+    REV++; save(); render(); if (!quiet) toast('Повторено: ' + st.label, 'good');
+  }
+
+  // Нативная отмена текста нужна только вне ячеек отчётности: в ячейках историю
+  // ведёт приложение, поэтому сразу после вставки из Excel Ctrl+Z снимает всю
+  // вставку одним шагом, а не пустой стек браузера.
+  function nativeUndoField() {
+    const el = document.activeElement;
+    // SELECT в списке нет: в выпадающем списке нечего отменять нативно, а фокус
+    // в нём (например, на «Единицах файла» в окне импорта) глушил Ctrl+Z.
+    return /^(INPUT|TEXTAREA)$/.test(el.tagName) && !el.classList.contains('cell');
+  }
+
+  /* ---------------------------------------------------------- история действий */
+  // В S.undo лежат состояния «до шага», ярлык шага — в самом снимке. Поповер у кнопок
+  // истории в шапке показывает шаги; клик откатывает к состоянию перед выбранным.
+  function histToggle(btn) {
+    const pop = $('#histPop');
+    if (!pop.hidden && pop.dataset.kind === btn.dataset.kind) { histClose(true); return; }
+    // Ширину и левый край считаем от шапки: на 390 px поповер должен влезть целиком.
+    const box = $('#hist').getBoundingClientRect();
+    const w = Math.min(304, window.innerWidth - 24);
+    const left = Math.min(Math.max(12, box.right - w), window.innerWidth - 12 - w);
+    pop.style.width = w + 'px';
+    pop.style.left = Math.round(left - box.left) + 'px';
+    pop.dataset.kind = btn.dataset.kind;
+    pop.hidden = false;
+    $('#histUndo').setAttribute('aria-expanded', String(btn.dataset.kind === 'undo'));
+    $('#histRedo').setAttribute('aria-expanded', String(btn.dataset.kind === 'redo'));
+    histRender();
+    const first = pop.querySelector('.hp-row');
+    if (first) setTimeout(function () { first.focus(); }, 30);
+  }
+  function histClose(back) {
+    const pop = $('#histPop');
+    if (pop.hidden) return false;
+    pop.hidden = true; pop.dataset.kind = '';
+    $('#histUndo').setAttribute('aria-expanded', 'false');
+    $('#histRedo').setAttribute('aria-expanded', 'false');
+    if (back) $('#histUndo').focus();
+    return true;
+  }
+  function histRender() {
+    const pop = $('#histPop');
+    if (pop.hidden) return;
+    const rows = function (list, kind) {
+      return list.map(function (st, i) {
+        return '<button class="hp-row" role="menuitem" data-act="hist-step" data-kind="' + kind + '" data-n="' + i + '">' +
+          '<span class="hp-i" aria-hidden="true">' + (kind === 'undo' ? '↶' : '↷') + '</span>' +
+          '<span class="hp-t">' + h(st.label) + '</span></button>';
+      }).join('');
+    };
+    const undoList = S.undo.slice().reverse(), redoList = S.redo.slice().reverse();
+    const backups = backupsRead();
+    const backupRows = backups.slice(0, 8).map(function (b) {
+      return '<button class="hp-row" role="menuitem" data-act="open-backup" data-at="' + h(b.at) + '">' +
+        '<span class="hp-i" aria-hidden="true">' + (b.pinned ? '📌' : '⟲') + '</span>' +
+        '<span class="hp-t">' + h(b.name || b.label) + ' · ' + backupStamp(b.at) + '</span></button>';
+    }).join('');
+    pop.innerHTML = '<div class="hp-head">История действий</div>' +
+      (redoList.length ? '<div class="hp-sec">Впереди</div>' + rows(redoList, 'redo') : '') +
+      (undoList.length ? '<div class="hp-sec">Сделано</div>' + rows(undoList, 'undo') : '') +
+      (!undoList.length && !redoList.length ? '<div class="hp-empty">Пока пусто: правки появятся здесь.</div>' : '') +
+      (backups.length ? '<div class="hp-sec">Резервные копии</div>' + backupRows : '') +
+      '<div class="hp-sec">Журнал и корзина</div>' +
+      '<button class="hp-row" role="menuitem" data-act="open-journal"><span class="hp-i" aria-hidden="true">✎</span>' +
+        '<span class="hp-t">Журнал изменений · ' + journal.length + '</span></button>' +
+      '<button class="hp-row" role="menuitem" data-act="open-trash"><span class="hp-i" aria-hidden="true">🗑</span>' +
+        '<span class="hp-t">Корзина · ' + trashCount() + '</span></button>' +
+      '<button class="hp-row" role="menuitem" data-act="checkpoint"><span class="hp-i" aria-hidden="true">📌</span>' +
+        '<span class="hp-t">Сохранить контрольную точку</span></button>' +
+      '<div class="hp-foot">Клик по шагу — вернуться к состоянию до него, по копии — сравнить и восстановить · Esc — закрыть</div>' +
+      '<div class="hp-store" id="hpStore">' + backupsBudget() + '</div>';
+    updateStoreBudget();
+  }
+  function histJump(kind, n) {
+    const steps = n + 1;
+    const list = (kind === 'undo' ? S.undo : S.redo).slice().reverse();
+    const label = list[n] && list[n].label;
+    for (let i = 0; i < steps; i++) { if (kind === 'undo') undo(true); else redo(true); }
+    histRender();
+    if (!$('#histPop').hidden) ($('#histPop').querySelector('.hp-row') || $('#histPop')).focus();
+    if (label) toast((kind === 'undo' ? 'Откат: ' : 'Возврат: ') + steps + ' ' + plural(steps, ['шаг', 'шага', 'шагов']) + ' · ' + label, 'good');
   }
 
   let saveTimer = null;
   let ratioSearchTimer = null;
+  // Индикатор в подвале портфеля: «Сохраняем…» → «Сохранено в 14:32».
+  function saveState(state, text) {
+    const box = $('#saveState');
+    if (!box) return;
+    box.dataset.state = state;
+    $('#saveStateText').textContent = text;
+  }
   function save() {
+    saveState('pending', 'Сохраняем…');
     clearTimeout(saveTimer);
     saveTimer = setTimeout(saveNow, 220);
   }
   function saveNow() {
+    clearTimeout(saveTimer); saveTimer = null;
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify({
         companies: S.companies, params: S.params, activeId: S.activeId,
-        savedViews: S.ui.savedViews, view: S.view, yearIdx: S.yearIdx
+        savedViews: S.ui.savedViews, view: S.view, yearIdx: S.yearIdx, trash: S.trash
       }));
-    } catch (e) { /* приватный режим — работаем в памяти */ }
+      const d = new Date();
+      saveState('saved', 'Сохранено в ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2));
+    } catch (e) {
+      // Приватный режим: работаем в памяти, но пользователь должен это видеть.
+      saveState('failed', 'Сохранение недоступно');
+    }
   }
+  // Уход со страницы и скрытие вкладки не ждут таймера: иначе последние
+  // набранные цифры терялись.
+  window.addEventListener('pagehide', saveNow);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') saveNow();
+  });
   // Приводит параметры из внешнего проекта к допустимым значениям: битое число
   // десятичных знаков раньше валило toLocaleString на каждом рендере.
   function sanitizeParams(raw) {
@@ -272,6 +388,7 @@
         ? d.savedViews.filter(v => v && typeof v.id === 'string' && typeof v.name === 'string' && v.ui && typeof v.ui === 'object')
         : [];
       S.view = d.view || 'dashboard'; S.yearIdx = d.yearIdx || 0;
+      S.trash = Array.isArray(d.trash) ? d.trash.filter(t => t && t.at && Array.isArray(t.companies)).slice(0, TRASH_MAX) : [];
       return true;
     } catch (e) { return false; }
   }
@@ -282,16 +399,63 @@
   function effective(co, idx, scenario) {
     return SCEN.effective(co, idx, S.params, scenario || S.params.scenario);
   }
+  // Сценарий пересчитывает только отчётный год, поэтому годы после него
+  // возвращаются к анализу как есть: выбор года меняет текущий год, а не
+  // сокращает историю до него.
+  function withHistory(co, idx, eff) {
+    if (!co || idx >= co.years.length - 1) return eff;
+    return Object.assign({}, eff, { years: eff.years.concat(co.years.slice(idx + 1)) });
+  }
+  function yearIndexOf(co, idx) {
+    const i = Math.round(+idx || 0);
+    return Math.min(Math.max(0, i), co.years.length - 1);
+  }
   function analysisFor(co, idx) {
     if (!co) return null;
-    const key = co.id + '|' + REV + '|' + idx + '|' + paramsSig();
+    const i = yearIndexOf(co, idx);
+    const key = co.id + '|' + REV + '|' + i + '|' + paramsSig();
     if (memo.has(key)) return memo.get(key);
     if (memo.size > 120) memo.clear();
-    const a = E.analyze(effective(co, idx), S.params);
+    const a = E.analyze(withHistory(co, i, effective(co, i)), S.params, i);
     memo.set(key, a);
     return a;
   }
   const A = () => { const c = active(); return c ? analysisFor(c, Math.min(S.yearIdx, c.years.length - 1)) : null; };
+  // Отчёт собирается либо по активному сценарию, либо по факту отчётности:
+  // второй вариант нужен, чтобы docx и PDF не выдавали прогноз за данные РСБУ.
+  // Расчёт по факту не идёт через analysisFor: у него ключ кэша без сценария,
+  // а сам сценарий снимается четвёртым аргументом effective().
+  // Один признак для всех выгрузок: отчёт, docx, PDF и CSV считают либо по
+  // сценарию, либо по факту отчётности — во втором случае рычаги сняты.
+  // Единственное место, где решается, по какому источнику считать отчёт и все
+  // выгрузки. null — рычаги нейтральны: числа совпадают с РСБУ, пометки не нужны.
+  function scenarioInfo() {
+    if (!scActive()) return null;
+    const byFact = !!S.ui.report.fact;
+    const lines = scSummary(S.params.scenario).join(', ');
+    return {
+      byFact: byFact,
+      lines: lines,
+      title: byFact ? 'По факту отчётности · сценарий не применён'
+        : 'Сценарий «что если»: ' + lines + ' к факту',
+      csv: byFact ? '# По факту отчётности: сценарий «что если» (' + lines + ') не применён.'
+        : '# Сценарий «что если»: ' + lines + ' к факту. Прогнозный расчёт, а не отчётные данные.',
+      suffix: byFact ? '' : '_сценарий',
+      tail: byFact ? ' · по факту' : ' · по сценарию',
+      label: byFact ? 'по факту' : 'сценарий'
+    };
+  }
+  function analysisByFact(co, idx) {
+    const i = yearIndexOf(co, idx);
+    return E.analyze(withHistory(co, i, SCEN.effective(co, i, S.params, scDefaults())), S.params, i);
+  }
+  // HTML, печать/PDF, docx и CSV получают отсюда один анализ и одну пометку.
+  function reportSource() {
+    const c = active(); if (!c) return null;
+    const scen = scenarioInfo();
+    const idx = Math.min(S.yearIdx, c.years.length - 1);
+    return { a: scen && scen.byFact ? analysisByFact(c, idx) : analysisFor(c, idx), scen: scen };
+  }
   // Чувствительность строится тем же движком: solve() подменяет рычаги в
   // копии текущего сценария, остальные параметры остаются как есть.
   function sensitivityFor(co, idx, ctxs) {
@@ -330,14 +494,32 @@
   /* ------------------------------------------------------------------ тосты */
   function toast(msg, tone, action) {
     const wrap = $('#toasts');
+    // В стеке не больше трёх: лишние старые убираем, иначе они уезжают под экран.
+    while (wrap.children.length >= 3) wrap.firstElementChild.remove();
     const el = document.createElement('div');
     el.className = 'toast tone-' + (tone || 'info');
     el.innerHTML = '<span>' + L.icon(tone === 'bad' ? 'warn' : tone === 'good' ? 'check' : 'info', 15) + '</span><span>' + h(msg) + '</span>' +
-      (action ? '<button class="t-act">' + h(action.label) + '</button>' : '');
+      (action ? '<button class="t-act">' + h(action.label) + '</button>' : '') +
+      '<button class="t-close" aria-label="Закрыть уведомление" title="Закрыть">' +
+      '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">' +
+      '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button>';
     if (action) el.querySelector('.t-act').addEventListener('click', () => { action.fn(); dismiss(); });
+    el.querySelector('.t-close').addEventListener('click', dismiss);
     wrap.appendChild(el);
-    const timer = setTimeout(dismiss, action ? 8000 : 3600);
+    let timer = null;
     function dismiss() { clearTimeout(timer); el.classList.add('out'); setTimeout(() => el.remove(), 280); }
+    // Тост с действием живёт до нажатия: «Отменить» — единственный путь назад.
+    // Обычный гаснет через 3,6 с, но таймер стоит, пока на него смотрят или он в фокусе.
+    if (!action) {
+      let hover = false, focused = false;
+      const start = () => { timer = setTimeout(dismiss, 3600); };
+      const sync = () => { clearTimeout(timer); timer = null; if (!hover && !focused) start(); };
+      start();
+      el.addEventListener('mouseenter', () => { hover = true; sync(); });
+      el.addEventListener('mouseleave', () => { hover = false; sync(); });
+      el.addEventListener('focusin', () => { focused = true; sync(); });
+      el.addEventListener('focusout', () => { focused = false; sync(); });
+    }
     return dismiss;
   }
 
@@ -360,7 +542,7 @@
     const q = S.ui.search.trim().toLowerCase();
     let list = S.companies.filter(c => {
       if (S.ui.industry !== 'all' && c.industry !== S.ui.industry) return false;
-      if (q && !(c.name.toLowerCase().includes(q) || c.inn.includes(q) || (c.tags || []).join(' ').toLowerCase().includes(q) || (c.note || '').toLowerCase().includes(q) || (c.region || '').toLowerCase().includes(q))) return false;
+      if (q && !(c.name.toLowerCase().includes(q) || (c.inn || '').includes(q) || (c.tags || []).join(' ').toLowerCase().includes(q) || (c.note || '').toLowerCase().includes(q) || (c.region || '').toLowerCase().includes(q))) return false;
       const a = analysisFor(c, c.years.length - 1);
       if (S.ui.filter === 'risk') return a.rating.zone === 0 || a.last.np < 0;
       if (S.ui.filter === 'star') return c.starred;
@@ -384,14 +566,19 @@
     $('#coCount').textContent = list.length + ' / ' + S.companies.length;
     $('#viewsRow').innerHTML = DEFAULT_VIEWS.concat(S.ui.savedViews).map(v => {
       const on = JSON.stringify(v.ui) === JSON.stringify({ filter: S.ui.filter, industry: S.ui.industry, search: S.ui.search, sort: S.ui.sort });
-      return '<button class="view-pill' + (on ? ' active' : '') + '" data-act="apply-view" data-id="' + v.id + '">' + h(v.name) +
+      return '<button class="view-pill' + (on ? ' active' : '') + '" data-act="apply-view" data-id="' + v.id + '" aria-pressed="' + on + '">' + h(v.name) +
         (v.fixed ? '' : '<span class="x" data-act="del-view" data-id="' + v.id + '">×</span>') + '</button>';
     }).join('') + '<button class="view-pill" data-act="save-view">' + L.icon('plus', 12) + ' вид</button>';
 
+    const scen = scenarioInfo();
     $('#bulkBar').innerHTML = sel.length ? '<div class="bulk-bar">' +
       '<div class="bulk-count"><b>' + sel.length + '</b> выбрано</div>' +
+      // Источник рядом с кнопкой CSV: прогнозные числа не выглядят отчётными.
+      (scen ? '<span style="font:600 11px/1 var(--mono);color:var(--amber)" title="' + h(scen.title) +
+        '">' + scen.label + '</span>' : '') +
       '<div class="bulk-actions">' +
       '<button class="btn sm ghost" data-act="bulk-export">' + L.icon('download', 13) + 'CSV</button>' +
+      '<button class="btn sm ghost" data-act="bulk-compare" title="Сравнить рейтинги двух компаний в ассистенте">' + L.icon('sparkle', 13) + 'Сравнить</button>' +
       '<button class="btn sm danger" data-act="bulk-del">' + L.icon('trash', 13) + 'Удалить</button>' +
       '<button class="btn sm ghost" data-act="bulk-clear">Снять</button></div></div>' : '';
 
@@ -406,15 +593,16 @@
         '<button class="co-open" data-act="select-co" data-id="' + c.id + '"' + (S.ui.sort === 'manual' ? ' draggable="true"' : '') +
         (c.id === S.activeId ? ' aria-current="true"' : '') + ' aria-label="Открыть карточку: ' + h(c.name) + '"></button>' +
         '<input type="checkbox" class="co-check" data-act="check-co" data-id="' + c.id + '"' + (sel.includes(c.id) ? ' checked' : '') + ' aria-label="Выбрать ' + h(c.name) + '">' +
-        '<div><div class="co-name">' + (S.ui.sort === 'manual' ? '<span class="grip" title="Перетащите для сортировки">' + L.icon('drag', 12) + '</span>' : '') + h(c.name) +
+        '<div><div class="co-name">' + (S.ui.sort === 'manual' ? '<span class="grip" data-act="select-co" data-id="' + c.id + '" title="Перетащите для сортировки">' + L.icon('drag', 12) + '</span>' : '') + h(c.name) +
         '<button class="star' + (c.starred ? ' on' : '') + '" data-act="star" data-id="' + c.id + '" title="В избранное" aria-label="В избранное: ' + h(c.name) + '" aria-pressed="' + !!c.starred + '">' + L.icon('star', 12) + '</button></div>' +
-        '<div class="co-meta">ИНН ' + h(c.inn) + ' · ' + h((E.IND_BY_ID[c.industry] || {}).name || '') + '</div>' +
+        '<div class="co-meta">' + (c.inn ? 'ИНН ' + h(c.inn) : 'ИНН не задан') + ' · ' + h((E.IND_BY_ID[c.industry] || {}).name || '') + '</div>' +
         '<div class="co-tags">' + (c.tags || []).slice(0, 3).map(t => '<span class="tag">' + h(t) + '</span>').join('') + '</div></div>' +
         '<div class="co-right"><span class="rating-pill r-' + zoneColor + '">' + a.ratingScore + ' ' + a.rating.code + '</span>' +
         L.spark(rev, P()[zoneColor] || P().cyan, 62, 20) +
-        '<button class="icon-btn" style="width:24px;height:24px;border-radius:7px" data-act="drawer" data-id="' + c.id + '" title="Карточка" aria-label="Карточка компании: ' + h(c.name) + '">' + L.icon('sliders', 12) + '</button></div>' +
+        '<button class="icon-btn" style="width:24px;height:24px" data-act="drawer" data-id="' + c.id + '" title="Карточка" aria-label="Карточка компании: ' + h(c.name) + '">' + L.icon('sliders', 12) + '</button></div>' +
         '</div>';
-    }).join('') : '<div class="empty">' + L.icon('search', 34) + '<h3>Ничего не найдено</h3><p>Измените поисковый запрос или фильтры.</p><button class="btn sm" data-act="clear-filters">Сбросить фильтры</button></div>';
+    }).join('') : '<div class="empty">' + L.icon('search', 34) + '<h3>Ничего не найдено</h3><p>Измените поисковый запрос или фильтры.</p><button class="btn sm" data-act="clear-filters">Сбросить фильтры</button>' +
+      '<p class="keys-hint">Быстрый поиск — <kbd>Ctrl K</kbd>, разделы — <kbd>1</kbd>–<kbd>6</kbd>, все сочетания — <button class="keys-open" data-act="keys" aria-label="Показать горячие клавиши">?</button></p></div>';
 
     $('#sideSearch').value = S.ui.search;
     $('#sideSort').value = S.ui.sort;
@@ -539,7 +727,9 @@
   function viewDashboard() {
     const a = A(); if (!a) return emptyState();
     const c = a.company, last = a.last, ctxs = a.ctxs, years = ctxs.map(x => x.year);
-    const prev = ctxs.length > 1 ? ctxs[ctxs.length - 2] : null;
+    // Прошлый год — соседний с выбранным, а не предпоследний в истории.
+    const li = a.lastIdx === undefined ? ctxs.length - 1 : a.lastIdx;
+    const prev = li > 0 ? ctxs[li - 1] : null;
     const gr = (v, pv) => (pv && pv !== 0 && v !== null) ? (v / pv - 1) * 100 : null;
     const infl = S.params.inflation;
     const realGrowth = prev ? (gr(last.sales, prev.sales) === null ? null : ((1 + gr(last.sales, prev.sales) / 100) / (1 + infl / 100) - 1) * 100) : null;
@@ -596,6 +786,8 @@
     const bm = (E.IND_BY_ID[c.industry] || {}).bm || {};
     // В вердикте — только модели, обеспеченные заполненными строками.
     const rs = riskStats(a);
+    // Плитка без префикса: подпись «Диапазон балла» уже стоит над значением.
+    const bandTile = E.bandText(a.ratingBand, { empty: '' });
 
     return '' +
       '<section class="hero">' +
@@ -603,7 +795,7 @@
       '<div class="eyebrow"><span class="pulse"></span> Аналитическая сессия · ' + h(c.form || 'ООО') + ' · ' + years[0] + '–' + years[years.length - 1] +
       (scActive() ? ' · <span style="color:var(--amber)">СЦЕНАРИЙ</span>' : '') + '</div>' +
       '<h1>' + h(c.name) + '</h1>' +
-      '<div class="hero-meta"><span>ИНН <b>' + h(c.inn) + '</b></span><span>' + h((E.IND_BY_ID[c.industry] || {}).name || '') + '</span><span>' + h(c.region || '') + '</span>' +
+      '<div class="hero-meta"><span>' + (c.inn ? 'ИНН <b>' + h(c.inn) + '</b>' : 'ИНН не задан') + '</span><span>' + h((E.IND_BY_ID[c.industry] || {}).name || '') + '</span><span>' + h(c.region || '') + '</span>' +
       '<span>Методик в расчёте: <b>' + a.methodologyCount + '</b></span><span>Реальный рост выручки: <b>' + (realGrowth === null ? '—' : fmt(realGrowth, 1) + ' %') + '</b></span>' +
       '<span title="' + (a.completeness.assumed.length ? 'Не заполнено и принято за ноль: ' + h(a.completeness.assumed.join(', ')) : 'Все вводимые строки заполнены явно') + '">Полнота данных: <b' + (a.completeness.criticalMissing.length ? ' style="color:var(--amber)"' : '') + '>' + a.completeness.filled + '/' + a.completeness.total + '</b>' + (a.completeness.criticalMissing.length ? ' · ' + a.completeness.partial + ' без оценки' : '') + '</span></div>' +
       '<div class="year-chips">' + c.years.map((y, i) => '<button class="year-chip" data-act="year" data-idx="' + i + '" aria-pressed="' + (i === S.yearIdx) + '">' + y.year + '</button>').join('') + '</div>' +
@@ -620,11 +812,18 @@
       '<div class="verdict"><div class="k">Модели банкротства</div><div class="v" style="color:var(--' + (rs.bad > 3 ? 'red' : 'green') + ')">' +
       (rs.full.length ? rs.bad + ' из ' + rs.full.length + ' за риск' : 'нет данных') + (rs.skipped ? ' · ' + rs.skipped + ' без данных' : '') + '</div></div>' +
       '<div class="verdict"><div class="k">Отклонений от норм</div><div class="v">' + a.rows.filter(r => r.status === 'bad').length + ' критических · ' + a.rows.filter(r => r.status === 'warn').length + ' пограничных</div></div>' +
-      // Балл нормируется на сумму весов фактически оценённых групп.
+      // Балл нормируется на сумму весов фактически оценённых групп,
+      // а доля коэффициентов внутри групп показывается рядом.
       '<div class="verdict"><div class="k">База рейтинга</div><div class="v"' +
       (a.ratingProvisional ? ' style="color:var(--amber)"' : '') +
-      (a.ratingDroppedGroups.length ? ' title="Не оценены группы: ' + h(a.ratingDroppedGroups.join(', ')) + '"' : '') + '>' +
-      Math.round(a.weightCoverage * 100) + ' % весов' + (a.ratingProvisional ? ' · предварительный' : '') + '</div></div>' +
+      ' title="' + h(baseText(a)) + '">' +
+      basePct(a) + (a.ratingProvisional ? ' · предварительный' : '') + '</div></div>' +
+      // Сравнивать баллы можно только внутри этих границ: на неполной базе
+      // неизвестно, куда бы ушли выпавшие показатели.
+      (bandTile
+        ? '<div class="verdict"><div class="k">Диапазон балла</div><div class="v" style="color:var(--amber)">' +
+          bandTile + '</div></div>'
+        : '') +
       '</div></div></div></section>' +
 
       '<div class="kpi-row">' + kpis.map((k, i) => kpi(Object.assign({ i: i }, k))).join('') + '</div>' +
@@ -718,7 +917,10 @@
   function viewStatements() {
     const c = active(); if (!c) return emptyState();
     const idx = Math.min(S.yearIdx, c.years.length - 1);
-    const a = analysisFor(c, idx);
+    // Таблицы форм №3–№8 показывают все годы компании, поэтому анализ берётся
+    // по последнему году: effective() обрезает историю выбранным годом, и при
+    // переходе на прошлый год контекстов не хватало на всю таблицу.
+    const a = analysisFor(c, c.years.length - 1);
     const years = c.years.map(y => y.year);
     const norms = c.years.map(y => E.normalize(y.data || {}));
     const ctxs = a.ctxs;
@@ -728,6 +930,18 @@
     const pctCell = v => v === null || v === undefined || !isFinite(v) ? '—' : fmt(v, 1) + ' %';
     // Пустая ячейка = «не заполнено», а не ноль: 0 пользователь вводит явно.
     const inputVal = v => (v === undefined || v === null || v === '' ? '' : v);
+    // Поле ввода: одно место для формы №1/№2 и доп. показателей. Подсказка —
+    // прошлый год: в пустой ячейке вместо «0», у заполненной — в title; Δ под
+    // числом рисует updateDeltas.
+    function cellTd(field, key, yi, raw, hint, opt) {
+      const o = opt || {};
+      const value = inputVal(raw);
+      return '<td style="padding:2px 4px"><input class="cell' + (o.neg ? ' neg' : '') + (value === '' ? ' blank' : '') +
+        '" inputmode="decimal" data-' + field + '="' + key + '" data-yi="' + yi +
+        '" placeholder="' + (hint || '0') + '"' + (hint ? ' title="Прошлый год: ' + hint + '"' : '') +
+        ' value="' + value + '"' + (o.label ? ' aria-label="' + o.label + '"' : '') + '>' +
+        (hint ? '<span class="cell-delta"></span>' : '') + '</td>';
+    }
 
     function rowHtml(l) {
       const isSum = !!l.sum;
@@ -736,8 +950,8 @@
         c.years.map(function (y, i) {
           const v = norms[i][l.code];
           if (isSum) return '<td class="num" style="padding:' + pad + '" data-total="' + l.code + '_' + i + '">' + money(v) + '</td>';
-          const rawV = y.data[l.code];
-          return '<td style="padding:2px 4px"><input class="cell' + (l.neg ? ' neg' : '') + (inputVal(rawV) === '' ? ' blank' : '') + '" inputmode="decimal" data-code="' + l.code + '" data-yi="' + i + '" placeholder="0" value="' + inputVal(rawV) + '" aria-label="' + h(l.label) + ' ' + y.year + '"></td>';
+          return cellTd('code', l.code, i, y.data[l.code], prevHint(prevNumber(c, i, 'code', l.code)),
+            { neg: l.neg, label: h(l.label) + ' ' + y.year });
         }).join('') + '</tr>';
     }
     function sectionRows(list, title, color) {
@@ -834,7 +1048,8 @@
     const extrasTable = '<div class="tbl-wrap" style="max-height:none"><table class="data"><thead><tr><th style="min-width:260px">Дополнительные данные</th>' +
       years.map(y => '<th>' + y + '</th>').join('') + '</tr></thead><tbody>' +
       E.EXTRAS.map(x => '<tr><td>' + h(x.label) + '<span style="color:var(--dim);font-size:11px"> · ' + h(x.hint) + '</span></td>' +
-        c.years.map((y, i) => '<td style="padding:2px 4px"><input class="cell' + (inputVal((y.extra || {})[x.key]) === '' ? ' blank' : '') + '" inputmode="decimal" data-extra="' + x.key + '" data-yi="' + i + '" placeholder="0" value="' + inputVal((y.extra || {})[x.key]) + '"></td>').join('') + '</tr>').join('') +
+        c.years.map((y, i) => cellTd('extra', x.key, i, (y.extra || {})[x.key],
+          prevHint(prevNumber(c, i, 'extra', x.key)))).join('') + '</tr>').join('') +
       '</tbody></table></div>';
 
     /* --- проверка взаимоувязки форм --- */
@@ -909,13 +1124,14 @@
     return '<div class="toolbar">' +
       '<button class="btn sm" data-act="add-year">' + L.icon('plus', 13) + 'Год</button>' +
       '<button class="btn sm" data-act="copy-year">' + L.icon('copy', 13) + 'Копировать ' + (c.years[idx] ? c.years[idx].year : '') + '</button>' +
+      '<button class="btn sm" data-act="fill-prev"' + (idx === 0 ? ' disabled' : '') + ' title="' + (idx === 0 ? 'Первый год компании: предыдущего года нет' : 'Перенести незаполненные строки из ' + years[idx - 1] + ' года') + '">' + L.icon('copy', 13) + 'Дозаполнить из ' + (idx === 0 ? '—' : years[idx - 1]) + '</button>' +
       '<button class="btn sm" data-act="del-year"' + (c.years.length < 2 ? ' disabled' : '') + '>' + L.icon('trash', 13) + 'Удалить год</button>' +
       '<div class="sep"></div>' +
-      '<button class="btn sm" data-act="import-xml">' + L.icon('upload', 13) + 'Импорт XML ФНС</button>' +
-      '<button class="btn sm" data-act="import-csv">' + L.icon('upload', 13) + 'CSV</button>' +
-      '<button class="btn sm" data-act="import-xlsx" title="' + XLSX_TIP + '">' + L.icon('upload', 13) + 'Импорт Excel</button>' +
-      '<button class="btn sm ghost" data-act="sample-xml">' + L.icon('download', 13) + 'Образец XML</button>' +
-      '<button class="btn sm ghost" data-act="export-stmt-csv">' + L.icon('download', 13) + 'Шаблон CSV</button>' +
+      '<button class="btn sm primary" data-act="import-xlsx" title="' + XLSX_TIP + '">' + L.icon('upload', 13) + 'Загрузить отчётность</button>' +
+      '<button class="btn sm" data-act="import-xml" title="XML-выгрузка ФНС: строки 1100–2400">' + L.icon('upload', 13) + 'XML</button>' +
+      '<button class="btn sm" data-act="import-csv" title="CSV: Код;Показатель;годы">' + L.icon('table', 13) + 'CSV</button>' +
+      '<button class="btn sm ghost" data-act="export-stmt-csv" title="Скачать введённые данные таблицей CSV — её же можно загрузить обратно">' + L.icon('download', 13) + 'Скачать CSV</button>' +
+      '<button class="btn sm ghost" data-act="sample-xml" title="Скачать образец XML ФНС">' + L.icon('download', 13) + 'Образец XML</button>' +
       '<div class="sep"></div>' +
       '<button class="btn sm" data-act="autobalance">' + L.icon('reset', 13) + 'Уравнять баланс</button>' +
       '<button class="btn sm ghost" data-act="clear-year">Очистить год</button>' +
@@ -1156,8 +1372,12 @@
   function mgmtNoteText(a, k) {
     const lines = [];
     lines.push('ФинСпектр · управленческая записка');
-    lines.push(a.company.name + ' · ' + a.last.year + ' · рейтинг ' + a.ratingScore + ' / 100 (' + a.rating.label + ')' +
-      (a.ratingProvisional ? ' · предварительный, на ' + Math.round(a.weightCoverage * 100) + ' % весов' : ''));
+    lines.push(a.company.name + ' · ' + a.last.year + ' · рейтинг ' + a.ratingScore + ' / 100 (' + a.rating.label + ')');
+    // База, диапазон и пометка предварительного класса — рядом с рейтингом,
+    // как в карточке: в записке нет места для отдельной сноски.
+    lines.push(baseText(a) + '.');
+    const bandNote = E.bandText(a.ratingBand, { empty: '' });
+    if (bandNote) lines.push('Диапазон балла — ' + bandNote + '.');
     lines.push('');
     lines.push('KPI: в цели ' + k.counts.good + ' из ' + k.rows.length + ', пограничных ' + k.counts.warn + ', вне цели ' + k.counts.bad + ' (KPI-скор ' + k.score + ' / 100).');
     k.rows.filter(r => r.status !== 'good').slice(0, 5).forEach(function (r) {
@@ -1607,6 +1827,18 @@
   /* ============================================================ РИСК-МОДЕЛИ */
   // Значение модели — то же форматирование в карточке и в вопросе ассистенту.
   // Модель на неполных строках не показывает число: только «нет данных».
+  // База рейтинга считается в движке (E.basePct): одна формулировка для
+  // панели, отчёта и контекста модели.
+  const basePct = a => E.basePct(a);
+  // База одной фразой: доли весов и коэффициентов, а у предварительного класса —
+  // ещё и перечень выпавших и неполных групп. Без завершающей точки.
+  function baseText(a) {
+    const gaps = a.ratingProvisional ? E.coverageGaps(a.ratingDroppedGroups, a.ratingSparseGroups) : '';
+    return 'База рейтинга — ' + basePct(a) + (gaps ? '; класс предварительный — ' + gaps : '');
+  }
+  // Диапазон балла форматирует E.bandText — один форматер на интерфейс,
+  // отчёт и выгрузки: панель просит пустую строку у полной базы, бейдж рядом
+  // с баллом — префикс «диапазон».
   const modelFmt = m => m.partial ? '—' : fmt(m.value, m.unit === '%' ? 1 : 3);
   // Вопрос о модели: формула, итог, зона и вклад каждого фактора — ровно то,
   // что видно на карточке, плюс вопрос о смысле результата.
@@ -1635,6 +1867,7 @@
     const votes = [0, 1, 2].map(z => full.filter(m => m.zone === z).length);
     const zoneName = ['Высокий риск', 'Неопределённость', 'Низкий риск'];
     const zoneColor = ['red', 'amber', 'green'];
+    const bandLabel = E.bandText(a.ratingBand, { empty: '', prefix: true });
 
     const cards = a.models.map(function (m, i) {
       const col = m.partial ? 'dim' : zoneColor[m.zone];
@@ -1676,15 +1909,15 @@
       '<div style="font:700 40px/1 var(--mono);color:var(--' + a.rating.color + ')">' + a.ratingScore + '</div>' +
       '<div><div style="font-weight:650">' + h(a.rating.label) + ' · ' + h(a.rating.code) + '</div><div style="color:var(--muted);font-size:12px">' +
       h(dn.partial ? 'класс ДН не определён: нет данных' : dn.name + ' · ' + dn.points + ' баллов') + '</div>' +
-      '<div style="color:var(--' + (a.ratingProvisional ? 'amber' : 'muted') + ');font-size:12px">база: ' + Math.round(a.weightCoverage * 100) + ' % весов' +
-      (a.ratingProvisional ? ' · класс предварительный' : '') + '</div></div></div>' +
+      '<div style="color:var(--' + (a.ratingProvisional ? 'amber' : 'muted') + ');font-size:12px">база: ' + basePct(a) +
+      (a.ratingProvisional ? ' · класс предварительный' : '') + '</div>' +
+      (bandLabel ? '<div style="color:var(--amber);font-size:12px">' + bandLabel + '</div>' : '') +
+      '</div></div>' +
       [0, 1, 2].map(z => '<div style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><span style="color:var(--' + zoneColor[z] + ')">' + zoneName[z] + '</span><b style="font-family:var(--mono)">' + votes[z] + '</b></div>' +
         '<div class="meter" style="--gc:var(--' + zoneColor[z] + ')"><i style="width:' + (votes[z] / (full.length || 1) * 100) + '%"></i></div></div>').join('') +
       '<div class="hint-box" style="margin-top:12px">Интегральный балл = 80 % нормированных коэффициентов (веса настраиваются) + 20 % голосов моделей банкротства. Отрицательные чистые активы ограничивают балл 22 пунктами, убыток отчётного года — 48.' +
       (rs.skipped ? ' ' + rs.skipped + ' моделей' + (dn.partial ? ' и класс ДН' : '') + ' не голосуют: не заполнены строки.' : (dn.partial ? ' Класс ДН не голосует: не заполнены строки.' : '')) +
-      (a.ratingProvisional
-        ? ' Класс предварительный: балл посчитан на ' + Math.round(a.weightCoverage * 100) + ' % весов, не оценены группы ' + h(a.ratingDroppedGroups.join(', ')) + '.'
-        : ' Балл посчитан на ' + Math.round(a.weightCoverage * 100) + ' % весов групп.') + '</div>' +
+      ' ' + h(baseText(a)) + '.</div>' +
       '</div></div>' +
       '<div class="card"><div class="card-head"><div><h3>' + L.icon('trend', 15, 'var(--cyan)') + 'Динамика оценок по годам</h3><div class="sub">выберите модели для сравнения</div></div></div>' +
       '<div class="card-body"><div class="chips" style="margin:0 0 10px">' +
@@ -1697,7 +1930,7 @@
   }
 
   /* ================================================================= ОТЧЁТ */
-  function buildReport(a, opts) {
+  function buildReport(a, opts, scen) {
     const c = a.company, last = a.last, years = a.ctxs.map(x => x.year);
     const B = [];
     const RP = L.PAL_LIGHT; // графики отчёта всегда на светлой «бумаге»
@@ -1708,21 +1941,91 @@
     // Риск-часть отчёта опирается только на модели с полными данными.
     const rs = riskStats(a);
 
-    B.push({ type: 'title', company: c, years: years, date: dateStr });
+    B.push({
+      type: 'title', company: c, years: years, date: dateStr,
+      // Пометка предварительного класса — на титуле, рядом с баллом.
+      score: a.ratingScore, rating: a.rating.label + ' · ' + a.rating.code,
+      base: basePct(a), provisional: a.ratingProvisional, band: E.bandText(a.ratingBand, { empty: '', prefix: true }),
+      // Одну и ту же строку ставит HTML-титул и DOCX.
+      scenario: scen ? scen.title : '',
+      scenarioByFact: !!(scen && scen.byFact)
+    });
+    // Предупреждение стоит до резюме: читатель узнаёт, что числа прогнозные,
+    // раньше, чем увидит сами числа.
+    if (scen) {
+      B.push({
+        type: 'callout', tone: scen.byFact ? 'good' : 'warn',
+        text: scen.byFact
+          ? 'Отчёт составлен по фактическим данным бухгалтерской отчётности. Сценарий «что если» (' +
+            scen.lines + ') в расчёт не включён.'
+          : 'Показатели отчёта пересчитаны по сценарию «что если»: ' + scen.lines +
+            ' к фактическим данным. Выручка, прибыль, коэффициенты и балл — прогнозный расчёт, а не отчётные данные; ' +
+            'для документа по данным РСБУ выберите вариант «По факту отчётности».'
+      });
+    }
     B.push({ type: 'h2', text: 'Резюме' });
     B.push({
       type: 'callout', tone: a.rating.zone === 2 ? 'good' : a.rating.zone === 1 ? 'warn' : 'bad',
       text: 'Интегральная оценка финансового состояния — ' + a.ratingScore + ' из 100 (' + a.rating.label + ', условный рейтинг ' + a.rating.code + '). ' +
-        (a.ratingProvisional
-          ? 'Класс предварительный: балл посчитан на ' + Math.round(a.weightCoverage * 100) + ' % весов, не оценены группы ' + a.ratingDroppedGroups.join(', ') + '. '
-          : 'Балл посчитан на ' + Math.round(a.weightCoverage * 100) + ' % весов групп. ') +
+        // В резюме — только база: перечень групп и строк живёт в разделе полноты.
+        'База рейтинга — ' + basePct(a) +
+        (a.ratingProvisional ? '; класс предварительный, подробности — в разделе «Полнота и ограничения»' : '') + '. ' +
         (a.donor.partial ? 'Класс платёжеспособности не определён: не заполнены строки.' : a.donor.name + '.') +
         ' По ' + rs.bad + ' из ' + rs.full.length + ' моделей с полными данными вероятность банкротства высокая.' +
-        (rs.skipped ? ' ' + rs.skipped + ' моделей не оценены и не голосуют за рейтинг.' : '') +
-        (a.completeness.criticalMissing.length
-          ? ' Оценка предварительная: не заполнено ' + a.completeness.criticalMissing.length + ' строк, ' + a.completeness.partial + ' коэффициентов оставлены без оценки.'
-          : '')
+        (rs.skipped ? ' ' + rs.skipped + ' моделей не оценены и не голосуют за рейтинг.' : '')
     });
+    // Полнота рейтинга — отдельным разделом сразу после резюме: предварительный
+    // класс виден до чтения расчётов, а не сноской под таблицей.
+    const coverageGroups = Object.keys(a.score.groups)
+      .map(g => ({ name: E.GROUPS[g].name, x: a.score.groups[g] }))
+      .filter(o => o.x.value === null || o.x.complete < o.x.total);
+    const fill = a.completeness.criticalMissing.map(function (code) {
+      const line = E.LINE_BY_CODE[code];
+      return line ? code + ' — ' + line.label : code;
+    }).concat(a.completeness.extrasAssumed.map(function (k) {
+      const extra = E.EXTRAS.find(x => x.key === k);
+      return extra ? extra.label : k;
+    }));
+    // У полной базы фраза из резюме не повторяется: раздел говорит, что именно
+    // посчитано целиком, а перечень ограничений остаётся только у неполной.
+    const covTotal = Object.keys(a.score.groups).reduce((n, g) => n + a.score.groups[g].total, 0);
+    // Диапазон в разделе называется всегда у предварительного класса, даже если
+    // потолок схлопнул его в точку.
+    const bandR = E.bandText(a.ratingBand, { empty: '' });
+    B.push({ type: 'h2', text: 'Полнота и ограничения' });
+    B.push({
+      type: 'callout', tone: a.ratingProvisional ? 'warn' : 'good',
+      text: a.ratingProvisional
+        ? baseText(a) + '. ' + (a.ratingBand.high > a.ratingBand.low
+          ? 'Диапазон балла — ' + bandR +
+            ': границы дают незаполненные данные в крайних случаях, вне их балл сравнивать нельзя.'
+          : 'Диапазон балла — ' + bandR + ': он схлопнулся, потому что потолок ограничивает балл при любом ' +
+            'заполнении, но база неполная — класс остаётся предварительным, для сравнения балл не годится.')
+        : 'Посчитаны все коэффициенты — ' + covTotal + ' из ' + covTotal + ': база полная, класс итоговый.'
+    });
+    if (coverageGroups.length) {
+      B.push({
+        type: 'table', widths: [3200, 1700, 1300, 3000],
+        rows: [[
+          { t: 'Группа коэффициентов' }, { t: 'Посчитано' }, { t: 'Вес' },
+          { t: 'Влияние на балл', align: 'left' }
+        ]].concat(coverageGroups.map(o => [
+          cell(o.name, null, false),
+          cell(o.x.complete + ' из ' + o.x.total),
+          cell(Math.round(o.x.weight) + ' %'),
+          // Это текст, а не число: в DOCX правый край обрезал бы его о границу.
+          { t: o.x.value === null ? 'группа выпала из балла' : 'посчитана не целиком', tone: 'warn', color: toneHex.warn, align: 'left' }
+        ]))
+      });
+    }
+    if (fill.length) {
+      const shown = fill.slice(0, 12);
+      if (fill.length > shown.length) shown.push('и ещё ' + (fill.length - shown.length) + ' строк');
+      B.push({ type: 'h3', text: 'Что заполнить' });
+      B.push({ type: 'list', items: shown });
+      B.push({ type: 'p', text: 'После заполнения пересчитайте отчёт: коэффициенты вернутся в группы и в базу' +
+        (a.ratingProvisional ? ', а класс перестанет быть предварительным.' : '.') });
+    }
     // «Изменение»: деньги — темпом (без деления на нулевую базу), коэффициенты — приращением.
     const pr = a.ctxs.length > 1 ? a.ctxs[a.ctxs.length - 2] : null;
     const prevOf = id => { const vs = a.byId[id].values; return vs.length > 1 ? vs[vs.length - 2] : null; };
@@ -1755,7 +2058,7 @@
     }
 
     B.push({ type: 'h2', text: '1. Исходные данные и достоверность' });
-    B.push({ type: 'p', text: 'Анализ выполнен по данным бухгалтерской отчётности ' + c.name + ' (ИНН ' + c.inn + ', ' + (E.IND_BY_ID[c.industry] || {}).name + ') за ' + years.join(', ') + ' годы. Все суммы приведены в ' + moneyU() + '. Расчёт выполнен по ' + a.methodologyCount + ' методикам, включая ' + E.RATIOS.length + ' финансовых коэффициентов и ' + a.models.length + ' моделей прогнозирования несостоятельности.' });
+    B.push({ type: 'p', text: 'Анализ выполнен по данным бухгалтерской отчётности ' + c.name + (c.inn ? ' (ИНН ' + c.inn + ')' : '') + ', ' + (E.IND_BY_ID[c.industry] || {}).name + ' за ' + years.join(', ') + ' годы. Все суммы приведены в ' + moneyU() + '. Расчёт выполнен по ' + a.methodologyCount + ' методикам, включая ' + E.RATIOS.length + ' финансовых коэффициентов и ' + a.models.length + ' моделей прогнозирования несостоятельности.' });
     // Блок достоверности: что заполнено явно, что принято за ноль и какие
     // показатели из-за этого остались без оценки.
     B.push({ type: 'h3', text: 'Полнота исходных данных' });
@@ -1881,36 +2184,84 @@
     return B;
   }
 
+  // Пометка сценария на титуле — рядом с плашкой рейтинга: документ с
+  // прогнозными числами не должен читаться как отчётность.
+  function docScenarioBadge(b) {
+    if (!b.scenario) return '';
+    const fact = !!b.scenarioByFact;
+    return '<div style="display:inline-block;margin-top:9px;padding:7px 11px;border-radius:var(--r-s);' +
+      'font-family:var(--sans);font-size:12.5px;font-weight:650;color:' + (fact ? '#12864F' : '#8A5A05') + ';' +
+      'background:' + (fact ? '#EDF7F0' : '#FBF4E6') + ';border:1px solid ' + (fact ? '#12864F' : '#B5730A') + '">' +
+      h(b.scenario) + '</div>';
+  }
+
+  // Плашка рейтинга на титуле: у предварительного класса — янтарная, с базой.
+  function docBadge(b) {
+    if (b.score === undefined) return '';
+    const p = !!b.provisional;
+    const color = p ? '#8A5A05' : '#1A2130';
+    return '<div style="display:inline-block;margin-top:9px;padding:7px 11px;border-radius:var(--r-s);font-family:var(--sans);font-size:12.5px;font-weight:650;' +
+      'color:' + color + ';background:' + (p ? '#FBF4E6' : '#F3EDE1') + ';border:1px solid ' + (p ? '#B5730A' : '#D8CFBC') + '">' +
+      'Интегральный рейтинг: ' + b.score + ' / 100 · ' + h(b.rating) + (p ? ' · класс предварительный' : '') +
+      (b.band ? ' · ' + h(b.band) : '') + '</div>' +
+      (p && b.base
+        ? '<div style="margin-top:6px;font-family:var(--sans);font-size:11.5px;color:' + color + '">База рейтинга: ' + h(b.base) + '. Подробности — в разделе «Полнота и ограничения».</div>'
+        : '');
+  }
+
+  // Тело отчёта и его содержание собираются одним проходом по блокам: h2 получают
+  // якоря, из них же строится список разделов, поэтому подписи и ссылки не расходятся.
+  // Возвращает { html, toc } — в печать содержание не попадает.
   function reportHtml(B) {
-    return B.map(function (b) {
+    let secNo = 0;
+    const toc = [];
+    const html = B.map(function (b) {
       switch (b.type) {
         case 'title':
           return '<div class="doc-head"><div><div style="font-family:var(--mono);font-size:10.5px;letter-spacing:.18em;text-transform:uppercase;color:#7A6A4F">Аналитический отчёт</div>' +
             '<h1>Финансовое состояние<br>' + h(b.company.name) + '</h1>' +
-            '<div style="font-family:var(--sans);font-size:12.5px;color:#55606F;margin-top:6px">' + h((E.IND_BY_ID[b.company.industry] || {}).name || '') + ' · период ' + b.years[0] + '–' + b.years[b.years.length - 1] + '</div></div>' +
-            '<div class="doc-meta">ИНН ' + h(b.company.inn) + '<br>' + h(b.company.region || '') + '<br>Дата: ' + h(b.date) + '<br>Система: ФинСпектр 1.0</div></div>';
-        case 'h2': return '<h2 class="reveal">' + h(b.text) + '</h2>';
+            '<div style="font-family:var(--sans);font-size:12.5px;color:#55606F;margin-top:6px">' + h((E.IND_BY_ID[b.company.industry] || {}).name || '') + ' · период ' + b.years[0] + '–' + b.years[b.years.length - 1] + '</div>' +
+            docBadge(b) + docScenarioBadge(b) +
+            '</div>' +
+            '<div class="doc-meta">ИНН ' + h(b.company.inn || '—') + '<br>' + h(b.company.region || '') + '<br>Дата: ' + h(b.date) + '<br>Система: ФинСпектр 1.0</div></div>';
+        case 'h2': {
+          secNo++;
+          const id = 'p-sec-' + secNo;
+          toc.push({ id: id, text: b.text });
+          return '<h2 class="reveal" id="' + id + '">' + h(b.text) + '</h2>';
+        }
         case 'h3': return '<h3 class="reveal">' + h(b.text) + '</h3>';
         case 'p': return '<p class="reveal">' + h(b.text) + '</p>';
         case 'small': return '<p class="reveal" style="font-size:11px;color:#6B7280;font-family:var(--sans);margin-top:22px">' + h(b.text) + '</p>';
         case 'callout': return '<div class="p-callout ' + (b.tone || '') + ' reveal">' + h(b.text) + '</div>';
         case 'list': return '<ul class="reveal" style="font-family:var(--sans);font-size:12.6px">' + b.items.map(i => '<li style="margin-bottom:7px">' + h(i) + '</li>').join('') + '</ul>';
         case 'table':
-          return '<div style="overflow-x:auto" class="reveal"><table><thead><tr>' + b.rows[0].map(c => '<th>' + h(typeof c === 'object' ? c.t : c) + '</th>').join('') + '</tr></thead><tbody>' +
+          return '<div class="p-table-wrap reveal"><table><thead><tr>' + b.rows[0].map(c => '<th>' + h(typeof c === 'object' ? c.t : c) + '</th>').join('') + '</tr></thead><tbody>' +
             b.rows.slice(1).map(r => '<tr' + (r[0] && r[0].b ? ' class="p-total"' : '') + '>' + r.map(c => {
               const o = typeof c === 'object' ? c : { t: c };
               return '<td class="' + (o.tone ? 'p-' + o.tone : '') + '">' + h(o.t) + '</td>';
             }).join('') + '</tr>').join('') + '</tbody></table></div>';
         case 'image': return '<figure class="reveal" style="margin:14px 0">' + b.svg + '<figcaption style="font-family:var(--sans);font-size:11px;color:#6B7280;text-align:center;margin-top:6px">' + h(b.caption || '') + '</figcaption></figure>';
-        case 'pagebreak': return '<div style="height:1px;background:#D8CFBC;margin:26px 0"></div>';
+        case 'pagebreak': return '<div class="p-break" aria-hidden="true"></div>';
         default: return '';
       }
     }).join('');
+    return { html: html, toc: toc };
   }
 
   function viewReport() {
-    const a = A(); if (!a) return emptyState();
-    const B = buildReport(a, S.ui.report);
+    const src = reportSource(); if (!src) return emptyState();
+    const B = buildReport(src.a, S.ui.report, src.scen);
+    const built = reportHtml(B);
+    const tocHtml = built.toc.length > 1
+      ? '<nav class="p-toc" aria-label="Содержание отчёта"><div class="p-toc-h">Содержание</div>' +
+        built.toc.map(function (t) {
+          return '<button class="p-toc-a" data-act="toc-go" data-id="' + t.id + '">' + h(t.text) + '</button>';
+        }).join('') + '</nav>'
+      : '';
+    // «По факту» нужен только при активном сценарии: без рычагов варианты совпадают.
+    const opts = [['charts', 'Графики'], ['appendix', 'Приложение А'], ['recs', 'Рекомендации']];
+    if (src.scen) opts.unshift(['fact', 'По факту отчётности', 'Считать отчёт по фактическим данным, без рычагов сценария']);
     return '<div class="toolbar">' +
       '<button class="btn primary" data-act="export-docx">' + L.icon('download', 15) + 'Скачать .docx</button>' +
       '<button class="btn" data-act="print">' + L.icon('print', 15) + 'Печать / PDF</button>' +
@@ -1918,12 +2269,13 @@
       '<button class="btn" data-act="export-json">' + L.icon('download', 15) + 'Проект JSON</button>' +
       '<div class="sep"></div>' +
       '<div class="chips" style="margin:0">' +
-      [['charts', 'Графики'], ['appendix', 'Приложение А'], ['recs', 'Рекомендации']].map(o =>
-        '<button class="chip" data-act="report-opt" data-o="' + o[0] + '" aria-pressed="' + S.ui.report[o[0]] + '">' + o[1] + '</button>').join('') +
+      opts.map(o =>
+        '<button class="chip" data-act="report-opt" data-o="' + o[0] + '" aria-pressed="' + S.ui.report[o[0]] + '"' +
+        (o[2] ? ' title="' + o[2] + '"' : '') + '>' + o[1] + '</button>').join('') +
       '</div>' +
       '<span style="margin-left:auto;color:var(--dim);font-size:11.5px">' + B.filter(b => b.type === 'table').length + ' таблиц · ' + B.filter(b => b.type === 'image').length + ' графиков</span>' +
       '</div>' +
-      '<div class="report-shell"><article class="paper" id="paper">' + reportHtml(B) + '</article></div>';
+      '<div class="report-shell"><article class="paper" id="paper">' + tocHtml + built.html + '</article></div>';
   }
 
   function emptyState() {
@@ -1980,36 +2332,69 @@
     if (AS.status === 'error') return 'Нет связи с сервером модели';
     return 'Модель не подключена';
   }
+  // Строки контекста и факты о рейтинге собирает src/assistant.js: чистые
+  // функции без DOM, поэтому их проверяют тесты. Здесь только выбор данных:
+  // порядок компаний — как в рабочем списке, не рейтинг.
+  function asPortfolio() {
+    return ASH.portfolioContext(
+      S.companies.map(co => analysisFor(co, co.years.length - 1)),
+      { activeId: S.activeId });
+  }
+  // Вопрос о паре: разрешение или запрет ранжирования берём у движка,
+  // остальные правила — в ASH.COMPARE_RULES.
+  function asCompareAsk(a, b) {
+    const c = E.ratingCompare(a, b);
+    const ask = c.full
+      ? 'База у обеих полная — сравни баллы напрямую: насколько и за счёт чего разница.'
+      : c.overlap
+        ? 'Диапазоны пересекаются в ' + c.low + '–' + c.high + ' — объясни, почему баллы нельзя ранжировать, ' +
+          'что можно сравнить вместо них и какие строки заполнить, чтобы базы стали сопоставимы.'
+        : 'Диапазоны не пересекаются — проверь, устойчив ли порядок при неполных данных, и что из этого следует.';
+    return 'Сравни интегральные рейтинги двух компаний с учётом базы и диапазона.\n' +
+      '1. ' + a.company.name + ' — ' + ASH.ratingFacts(a) + '.\n' +
+      '2. ' + b.company.name + ' — ' + ASH.ratingFacts(b) + '.\n' + ask;
+  }
   // Что модель знает о компании: рейтинг и ключевые показатели активного периода.
   function asContext() {
     const a = A();
-    if (!a) return 'Активная компания не выбрана: в рабочем месте нет данных отчётности.';
-    const c = a.company;
-    return [
-      'Активная компания: ' + c.name + (c.inn ? ' (ИНН ' + c.inn + ')' : ''),
-      'Отрасль: ' + ((E.IND_BY_ID[c.industry] || {}).name || 'не указана') + '. Годы: ' + a.ctxs.map(x => x.year).join(', ') + '.',
-      'Показатели в ' + L.unitName('thous', units()) + ': ' + a.ctxs.map(x =>
-        x.year + ' — выручка ' + money(x.sales) + ', чистая прибыль ' + money(x.np) +
-        ', активы ' + money(x.A) + ', собственный капитал ' + money(x.E)).join('; ') + '.',
-      'Интегральный рейтинг: ' + a.ratingScore + ' из 100 (' + a.rating.label + '), база — ' + Math.round(a.weightCoverage * 100) + ' % весов групп' +
-        (a.ratingProvisional ? '; класс предварительный, не оценены: ' + a.ratingDroppedGroups.join(', ') : '') + '.',
-      'Полнота отчётности за ' + a.last.year + ': заполнено ' + a.completeness.filled + ' из ' + a.completeness.total + ' вводимых строк' +
-        (a.completeness.assumed.length
-          ? '; не заполнено и принято за ноль: ' + a.completeness.missingLabels.slice(0, 8).join('; ') +
-            (a.completeness.missingLabels.length > 8 ? ' и ещё ' + (a.completeness.missingLabels.length - 8) : '')
-          : '; пропусков нет') + '.',
-      (a.completeness.partial
-        ? 'Без оценки из-за пропусков: ' + a.completeness.partial + ' коэффициентов. Их значения не называй и напоминай, что данные неполные.'
-        : 'Все коэффициенты рассчитаны на заполненных строках.'),
-      (a.models.some(m => m.partial)
-        ? 'Модели без полных данных: ' + a.models.filter(m => m.partial).map(m => m.name).join('; ') +
-          '. Их значения и зоны не называй, вместо этого перечисли незаполненные строки.'
-        : 'Все модели банкротства рассчитаны.')
-    ].join('\n');
+    const parts = [];
+    if (!a) {
+      parts.push('Активная компания не выбрана: в рабочем месте нет данных отчётности.');
+    } else {
+      const c = a.company;
+      const band = E.bandText(a.ratingBand, { empty: '', prefix: true });
+      parts.push(
+        'Активная компания: ' + c.name + (c.inn ? ' (ИНН ' + c.inn + ')' : ''),
+        'Отрасль: ' + ((E.IND_BY_ID[c.industry] || {}).name || 'не указана') + '. Годы: ' + a.ctxs.map(x => x.year).join(', ') + '.',
+        'Показатели в ' + L.unitName('thous', units()) + ': ' + a.ctxs.map(x =>
+          x.year + ' — выручка ' + money(x.sales) + ', чистая прибыль ' + money(x.np) +
+          ', активы ' + money(x.A) + ', собственный капитал ' + money(x.E)).join('; ') + '.',
+        'Интегральный рейтинг: ' + a.ratingScore + ' из 100 (' + a.rating.label + '). ' + baseText(a) + '.' +
+          (band ? ' ' + band + '.' : ''),
+        'Полнота отчётности за ' + a.last.year + ': заполнено ' + a.completeness.filled + ' из ' + a.completeness.total + ' вводимых строк' +
+          (a.completeness.assumed.length
+            ? '; не заполнено и принято за ноль: ' + a.completeness.missingLabels.slice(0, 8).join('; ') +
+              (a.completeness.missingLabels.length > 8 ? ' и ещё ' + (a.completeness.missingLabels.length - 8) : '')
+            : '; пропусков нет') + '.',
+        (a.completeness.partial
+          ? 'Без оценки из-за пропусков: ' + a.completeness.partial + ' коэффициентов. Их значения не называй и напоминай, что данные неполные.'
+          : 'Все коэффициенты рассчитаны на заполненных строках.'),
+        (a.models.some(m => m.partial)
+          ? 'Модели без полных данных: ' + a.models.filter(m => m.partial).map(m => m.name).join('; ') +
+            '. Их значения и зоны не называй, вместо этого перечисли незаполненные строки.'
+          : 'Все модели банкротства рассчитаны.')
+      );
+    }
+    // Портфель — чтобы можно было сравнить две компании, а не только активную.
+    parts.push(asPortfolio());
+    return parts.join('\n');
   }
+  // Правила сравнения идут с каждым запросом, а не только в вопросе о паре.
+  // Текст живёт в src/assistant.js рядом с контекстом и проверяется тестами.
   function asSystem() {
     return 'Ты — ассистент финансового аналитика в приложении «ФинСпектр». Отвечай по-русски, кратко и по делу, ' +
-      'опираясь на данные ниже. Не выдумывай цифры: если показателя нет — скажи, что его нужно ввести в отчётность.\n\n' + asContext();
+      'опираясь на данные ниже. Не выдумывай цифры: если показателя нет — скажи, что его нужно ввести в отчётность.\n\n' +
+      'Правила сравнения рейтингов:\n' + ASH.COMPARE_RULES.map((r, i) => (i + 1) + '. ' + r).join('\n') + '\n\n' + asContext();
   }
   /* Подключение — один запрос к серверу модели: он же проверка связи, он же
      список моделей и время ответа (loadModels → latencyMs).
@@ -2181,16 +2566,17 @@
       (AS.status === 'ok' ? '<div class="chips">' +
         ['Где слабые места в отчётности?', 'Что показывает динамика выручки?', 'Какие коэффициенты под угрозой?'].map(q =>
           '<button class="chip" data-act="as-ask" data-q="' + h(q) + '">' + h(q) + '</button>').join('') + '</div>' : '') +
+      '<p class="keys-hint">Разделы — <kbd>1</kbd>–<kbd>6</kbd>, поиск — <kbd>Ctrl K</kbd>, все сочетания — <button class="keys-open" data-act="keys" aria-label="Показать горячие клавиши">?</button></p>' +
       '</div>';
     return '<div class="as-shell">' +
       '<div class="card as-head"><div class="as-head-l">' +
       '<span class="as-badge">' + L.icon('sparkle', 16) + '</span>' +
       '<div><div class="as-title">Ассистент</div><div class="as-status" title="' + (AS.latency !== null ? 'Ответ сервера модели: ' + AS.latency + ' мс' : 'Сервер модели ещё не проверен') + '"><i class="as-dot ' + (AS.status === 'ok' ? 'on' : AS.status === 'error' ? 'err' : AS.status === 'check' ? 'warn' : '') + '"></i>' + h(asStatus()) + '</div></div>' +
       '</div><div class="as-head-r">' +
-      (AS.status === 'ok' ? '<button class="btn sm ghost" data-act="as-setup">' + L.icon('sliders', 13) + (AS.setup ? 'Скрыть настройки' : 'Настройки') + '</button>' : '') +
+      (AS.status === 'ok' ? '<button class="btn sm ghost" data-act="as-setup" aria-expanded="' + (AS.setup || AS.status !== 'ok') + '" aria-controls="asSetup">' + L.icon('sliders', 13) + (AS.setup ? 'Скрыть настройки' : 'Настройки') + '</button>' : '') +
       (AS.messages.length ? '<button class="btn sm ghost" data-act="as-clear">' + L.icon('trash', 13) + 'Очистить</button>' : '') +
       '</div></div>' +
-      (AS.setup || AS.status !== 'ok' ? asSetupHtml() : '') +
+      (AS.setup || AS.status !== 'ok' ? '<div id="asSetup">' + asSetupHtml() + '</div>' : '') +
       '<div class="as-chat" id="asChat" role="log" aria-live="polite" aria-atomic="false" aria-busy="' + (AS.busy ? 'true' : 'false') + '" aria-label="Переписка с ассистентом">' +
       (AS.messages.length
         ? AS.messages.map(m => '<div class="as-msg ' + (m.role === 'user' ? 'user' : 'bot') + '"><div class="as-text">' + h(m.content || '…') + '</div></div>').join('')
@@ -2211,19 +2597,96 @@
   }
   function renderMain() {
     L.TIPS.length = 0;
+    // Таблица перерисовывается: прежний якорь указывает на удалённые ячейки.
+    gridAnchor = null;
     const el = $('#work');
     const map = { dashboard: viewDashboard, statements: viewStatements, standards: viewStandards, economics: viewEconomics, management: viewManagement, ratios: viewRatios, risk: viewRisk, report: viewReport, assistant: viewAssistant };
     el.innerHTML = '<div class="view active" id="view-' + S.view + '">' + (map[S.view] || viewDashboard)() + '</div>';
-    if (S.view === 'report') revealInit();
+    if (S.view === 'statements') updateDeltas();
+    if (S.view === 'report') { revealInit(); watchTables(); }
     if (S.view === 'assistant') asScroll();
     const scroller = $('#workRoot');
     scroller.scrollTop = S.view === 'report' ? scroller.scrollTop : 0;
+    syncReportFab();
+  }
+  // Смена года перерисовывает вид целиком, поэтому позицию возвращаем вручную:
+  // прокрутку рабочей области — числом, курсор — по коду строки и номеру года.
+  // Ссылку на ячейку хранить нельзя: DOM к этому моменту уже новый.
+  function renderYear() {
+    const scroller = $('#workRoot');
+    if (scroller) gridMemory.scrollTop = scroller.scrollTop;
+    const onSelect = document.activeElement === $('select[data-param="yearIdx"]');
+    const c = active();
+    const yi = c ? Math.min(S.yearIdx, c.years.length - 1) : 0;
+    render();
+    // Курсор возвращается в ту же строку формы: иначе поток «значение → следующий
+    // год → Ctrl+D» обрывается на перерисовке таблицы.
+    const f = gridMemory.field
+      ? $('.cell[data-' + gridMemory.field + '="' + gridMemory.key + '"][data-yi="' + yi + '"]')
+      : null;
+    if (f) { f.focus(); f.select(); }
+    else if (onSelect) {
+      // В форме курсора нет (год меняют на «Обзоре») — фокус остаётся в списке,
+      // чтобы год можно было листать стрелками.
+      const sel = $('select[data-param="yearIdx"]');
+      if (sel) { sel.focus(); sel.scrollIntoView({ block: 'nearest' }); }
+    }
+    // Мгновенно: иначе плавная прокрутка сначала уводит вид к началу, а потом
+    // анимирует обратно — заметный рывок на каждой смене года.
+    if (scroller) scroller.scrollTo({ top: gridMemory.scrollTop, behavior: 'instant' });
   }
   function render(opts) {
     document.documentElement.setAttribute('data-theme', S.params.theme);
     L.readPalette();
     renderNav(); renderSidebar(); renderMain();
     if (!opts || opts.params !== false) renderParams();
+  }
+  // Признак прокрутки: тень у правого края таблицы, пока справа остались столбцы.
+  // Класс ставится по фактической прокрутке, поэтому у влезающей таблицы тени нет,
+  // а в конце она гаснет. Положение прокрутки иначе как событием не узнать, поэтому
+  // её ловит один обработчик на скроллере в фазе перехвата, а ширину обёрток —
+  // ResizeObserver (он же срабатывает на поворот экрана и смену кегля).
+  const tableHints = 'ResizeObserver' in window ? new ResizeObserver(function () { syncTableHints(); }) : null;
+  // Узкий экран — одно и то же условие у панелей и у кнопки отчёта.
+  const mqNarrow = window.matchMedia('screen and (max-width: 900px)');
+  // Меню навигации по отчёту: открывается кнопкой, закрывается выбором пункта,
+  // Esc и кликом мимо; aria-expanded повторяет фактическое состояние меню.
+  function setReportMenu(open) {
+    const fab = $('#reportFab'), menu = $('#reportFabMenu');
+    if (!fab || !menu) return;
+    menu.hidden = !open;
+    fab.setAttribute('aria-expanded', String(!!open));
+  }
+  // Кнопка нужна только на телефоне и только после первого экрана; спряталась
+  // (прокрутили вверх, ушли из отчёта) — меню закрывается вместе с ней.
+  function syncReportFab() {
+    const work = $('#workRoot');
+    const show = mqNarrow.matches && S.view === 'report' && !!$('#paper') &&
+      work.scrollTop > work.clientHeight * 0.8;
+    $('#reportFab').hidden = !show;
+    if (!show) setReportMenu(false);
+  }
+  // Прокрутка к элементу отчёта: оставляет место под липкую строку разделов,
+  // плавность берёт CSS scroll-behavior (она же гаснет при reduced-motion).
+  function scrollWorkTo(el) {
+    const work = $('#workRoot');
+    if (!el || !work) return;
+    const tabs = $('#mobileTabs');
+    const pad = (tabs && tabs.offsetHeight ? tabs.offsetHeight : 0) + 10;
+    const y = work.scrollTop + el.getBoundingClientRect().top - work.getBoundingClientRect().top - pad;
+    work.scrollTo({ top: Math.max(0, y) });
+  }
+
+  function syncTableHints() {
+    $$('.paper .p-table-wrap').forEach(function (w) {
+      w.classList.toggle('more-right', w.scrollWidth - w.clientWidth - w.scrollLeft > 2);
+    });
+  }
+  function watchTables() {
+    syncTableHints();
+    if (!tableHints) return;
+    tableHints.disconnect();
+    $$('.paper .p-table-wrap').forEach(function (w) { tableHints.observe(w); });
   }
   function revealInit() {
     const els = $$('.reveal');
@@ -2245,7 +2708,14 @@
     // opts.quiet — вход по кнопке «Объяснить»: вопрос уходит сразу, без опроса.
     if (v === 'assistant' && prev !== v && !(opts && opts.quiet)) asRefresh();
   }
-  function closeMobilePanels() { $('#sidebar').classList.remove('show'); $('#params').classList.remove('show'); }
+  function closeMobilePanels() { $('#sidebar').classList.remove('show'); $('#params').classList.remove('show'); syncPanelState(); }
+  // Состояние панелей для скринридера: на телефоне это «раскрыто/свёрнуто»,
+  // на широком экране обе панели видны постоянно.
+  function syncPanelState() {
+    const set = function (sel, open) { const b = $(sel); if (b) b.setAttribute('aria-expanded', String(open)); };
+    set('[data-act="toggle-sidebar"]', mqNarrow.matches ? $('#sidebar').classList.contains('show') : true);
+    set('[data-act="toggle-params"]', mqNarrow.matches ? $('#params').classList.contains('show') : true);
+  }
 
   function selectCompany(id) {
     S.activeId = id;
@@ -2255,53 +2725,203 @@
     closeMobilePanels();
   }
 
+  let focusBack = null;   // элемент, открывший оверлей: сюда вернётся фокус
   function openDrawer(id) {
     const c = S.companies.find(x => x.id === id); if (!c) return;
     const a = analysisFor(c, c.years.length - 1);
     $('#drawerTitle').textContent = c.name;
-    $('#drawerSub').textContent = 'ИНН ' + c.inn + ' · ' + c.years.length + ' ' + plural(c.years.length, ['период', 'периода', 'периодов']);
+    $('#drawerSub').textContent = [c.inn ? 'ИНН ' + c.inn : 'ИНН не задан', c.kpp ? 'КПП ' + c.kpp : '', c.ogrn ? 'ОГРН ' + c.ogrn : '',
+      c.years.length + ' ' + plural(c.years.length, ['период', 'периода', 'периодов'])].filter(Boolean).join(' · ');
+    const oddYears = c.years.filter(y => yearIssue(y.year)).map(y => y.year);
     $('#drawerBody').innerHTML =
-      '<div style="display:flex;gap:12px;align-items:center;margin-bottom:16px;padding:12px;border-radius:14px;background:var(--surface-2);border:1px solid var(--line)">' +
+      '<div style="display:flex;gap:12px;align-items:center;margin-bottom:16px;padding:12px;border-radius:var(--r-s);background:var(--surface-2);border:1px solid var(--line)">' +
       '<div style="font:700 32px/1 var(--mono);color:var(--' + a.rating.color + ')">' + a.ratingScore + '</div>' +
       '<div><div style="font-weight:650">' + h(a.rating.label) + ' · ' + a.rating.code + '</div><div style="font-size:12px;color:var(--muted)">' + h(a.donor.name) + '</div></div>' +
       '<div style="margin-left:auto">' + L.spark(a.ctxs.map(x => x.sales), P()[a.rating.color], 90, 30) + '</div></div>' +
       '<div class="form-row"><label>Наименование</label><input id="dName" value="' + h(c.name) + '"></div>' +
-      '<div class="form-2"><div class="form-row"><label>ИНН</label><input id="dInn" value="' + h(c.inn) + '" inputmode="numeric"></div>' +
+      '<div class="form-2"><div class="form-row"><label>ИНН</label><input id="dInn" value="' + h(c.inn) + '" inputmode="numeric" placeholder="не задан"></div>' +
       '<div class="form-row"><label>Форма</label><select id="dForm">' + ['ООО', 'АО', 'ПАО', 'ИП', 'ГУП', 'НКО'].map(f => '<option' + (c.form === f ? ' selected' : '') + '>' + f + '</option>').join('') + '</select></div></div>' +
+      '<div class="form-2"><div class="form-row"><label>КПП</label><input id="dKpp" value="' + h(c.kpp || '') + '" inputmode="numeric" placeholder="9 цифр"></div>' +
+      '<div class="form-row"><label>ОГРН</label><input id="dOgrn" value="' + h(c.ogrn || '') + '" inputmode="numeric" placeholder="13 цифр"></div></div>' +
+      '<div class="form-2"><div class="form-row"><label>ОКПО</label><input id="dOkpo" value="' + h(c.okpo || '') + '" inputmode="numeric" placeholder="8 цифр"></div>' +
+      '<div class="form-row"><label>ОКВЭД</label><input id="dOkved" value="' + h(c.okved || '') + '" placeholder="62.01"></div></div>' +
+      '<div class="form-row"><label>Адрес</label><input id="dAddress" value="' + h(c.address || '') + '" placeholder="из выгрузки ФНС"></div>' +
       '<div class="form-2"><div class="form-row"><label>Отрасль</label><select id="dIndustry">' + E.INDUSTRIES.map(i => '<option value="' + i.id + '"' + (c.industry === i.id ? ' selected' : '') + '>' + h(i.name) + '</option>').join('') + '</select></div>' +
       '<div class="form-row"><label>Регион</label><input id="dRegion" value="' + h(c.region || '') + '"></div></div>' +
       '<div class="form-row"><label>Теги (через запятую)</label><input id="dTags" value="' + h((c.tags || []).join(', ')) + '"></div>' +
       '<div class="form-row"><label>Заметка аналитика</label><textarea id="dNote">' + h(c.note || '') + '</textarea></div>' +
       '<div class="form-row"><label>Периоды</label><div style="display:flex;gap:6px;flex-wrap:wrap">' +
       c.years.map((y, i) => '<span class="tag" style="font-family:var(--mono)">' + y.year + ' · выручка ' + money(E.normalize(y.data)['2110']) + '</span>').join('') + '</div></div>' +
-      '<div class="hint-box">Изменения применяются сразу после нажатия «Сохранить». Удаление компании можно отменить в течение 8 секунд или через Ctrl+Z.</div>';
+      (oddYears.length ? '<div class="hint-box" style="border-color:color-mix(in srgb, var(--amber) 45%, transparent)">' +
+        '<b style="color:var(--amber)">Периоды вне диапазона ' + YEAR_MIN + '–' + YEAR_MAX + ': ' + h(oddYears.join(', ')) + '.</b> ' +
+        'Они попадают в отчёт наравне с остальными годами. Удаление уберёт только эти периоды, данные других лет не изменятся.' +
+        '<div style="margin-top:8px"><button class="btn sm ghost" data-act="drop-odd-years" data-id="' + c.id + '">' + L.icon('trash', 13) + 'Убрать эти периоды</button></div></div>' : '') +
+      '<div class="hint-box">Изменения применяются сразу после нажатия «Сохранить». Удаление компании можно отменить в уведомлении, кнопкой истории в шапке или через Ctrl+Z.</div>';
     $('#drawerFoot').innerHTML =
       '<button class="btn primary" data-act="drawer-save" data-id="' + c.id + '">' + L.icon('check', 14) + 'Сохранить</button>' +
       '<button class="btn" data-act="dup-co" data-id="' + c.id + '">' + L.icon('copy', 14) + 'Дублировать</button>' +
       '<button class="btn" data-act="export-one" data-id="' + c.id + '">' + L.icon('download', 14) + 'JSON</button>' +
       '<button class="btn danger" data-act="del-co" data-id="' + c.id + '">' + L.icon('trash', 14) + 'Удалить</button>';
+    focusBack = document.activeElement;
+    $('#drawer').removeAttribute('inert');
     $('#drawer').classList.add('show'); $('#scrim').classList.add('show');
   }
+  // Окно импорта держит выбранный файл, пока пользователь не подтвердит запись.
+  let pendingImport = null;
   function closeOverlays() {
-    $('#drawer').classList.remove('show'); $('#scrim').classList.remove('show');
+    pendingImport = null;                 // «Отмена» в окне импорта ничего не пишет
+    $('#drawer').classList.remove('show'); $('#drawer').setAttribute('inert', '');
+    $('#scrim').classList.remove('show');
     $('#modal').classList.remove('show'); $('#cmdk').classList.remove('show');
+    // Возврат фокуса на элемент, который открыл оверлей: иначе после Escape он
+    // остаётся на body и Tab начинает путь с начала страницы.
+    const back = focusBack; focusBack = null;
+    if (back && back !== document.body && back.isConnected && !back.closest('[inert]')) back.focus();
+    // Оверлеи скрываются прозрачностью, поэтому фокус с их кнопки надо снять:
+    // иначе Tab продолжит путь из невидимого окна.
+    else if (document.activeElement && document.activeElement.closest('.modal, .cmdk, .drawer')) document.activeElement.blur();
+  }
+  // Tab в открытом оверлее ходит по кругу: страница под ним объявлена недоступной
+  // (aria-modal), значит фокус туда уходить не должен.
+  function trapTab(ev) {
+    const box = $$('[role="dialog"].show').pop();   // последний в DOM — верхний слой
+    if (!box) return false;
+    const items = $$('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', box)
+      .filter(function (el) { return el.offsetParent !== null; });
+    if (!items.length) return false;
+    const first = items[0], last = items[items.length - 1], cur = document.activeElement;
+    if (!box.contains(cur)) { ev.preventDefault(); first.focus(); return true; }
+    if (ev.shiftKey && cur === first) { ev.preventDefault(); last.focus(); return true; }
+    if (!ev.shiftKey && cur === last) { ev.preventDefault(); first.focus(); return true; }
+    return false;
   }
 
   function modal(title, sub, body, foot) {
     $('#modalTitle').textContent = title; $('#modalSub').textContent = sub || '';
     $('#modalBody').innerHTML = body; $('#modalFoot').innerHTML = foot;
+    focusBack = document.activeElement;
     $('#modal').classList.add('show'); $('#scrim').classList.add('show');
-    const f = $('#modalBody input, #modalBody select'); if (f) setTimeout(() => f.focus(), 120);
+    const f = $('#modalBody input, #modalBody select') || $('#modalFoot .btn');
+    if (f) setTimeout(() => f.focus(), 120);
+  }
+
+  // Список сочетаний для шпаргалки; обработчики тех же клавиш — в keydown ниже,
+  // поэтому правя один, сверяйтесь с другим.
+  const KEYS = [
+    ['Ctrl K', 'Быстрый поиск по компаниям и командам'],
+    ['1 – 6', 'Разделы: ' + VIEWS.slice(0, 6).map(v => v.name).join(' · ')],
+    ['/', 'Поиск по списку компаний'],
+    ['N', 'Новая компания'],
+    ['Ctrl Z', 'Отменить действие; Ctrl Shift Z — вернуть'],
+    ['T', 'Светлая и тёмная тема'],
+    ['Enter, ↑ ↓', 'В формах отчётности — переход по строкам формы'],
+    ['← →', 'Движение по числу, на его краю — к соседнему году'],
+    ['Shift + клик / стрелки', 'Выделить диапазон ячеек'],
+    ['Ctrl D / Ctrl R', 'Заполнить вниз / вправо; без выделения Ctrl+D берёт значение сверху, Ctrl+R — из прошлого года'],
+    ['Esc', 'Закрыть окно, панель или поиск; снять выделение'],
+    ['?', 'Эта шпаргалка']
+  ];
+  // Шпаргалка — обычная модалка: ловушка Tab, возврат фокуса и кольцо на кнопках
+  // достаются от общего механизма оверлеев.
+  function openKeys() {
+    if ($$('[role="dialog"].show').length) return;   // поверх других оверлеев не открываем
+    modal('Горячие клавиши', 'Работают, когда курсор не в поле ввода; в ячейках форм отчётности — свои сочетания.',
+      '<dl class="keys">' + KEYS.map(function (k) {
+        return '<dt><kbd>' + k[0] + '</kbd></dt><dd>' + k[1] + '</dd>';
+      }).join('') + '</dl>',
+      '<button class="btn" data-act="close">Закрыть</button>');
+  }
+
+  /* ------------------------------------------------- данные, попадающие в отчёт */
+  // ИНН, год и повторы периодов проверяются до записи в состояние: отчёт печатают
+  // и показывают, поэтому невозможные значения не должны туда попасть.
+  const YEAR_MIN = 1990, YEAR_MAX = 2030;
+  function innIssue(v) {
+    const t = String(v == null ? '' : v).trim();
+    if (!t) return '';
+    if (!/^\d+$/.test(t)) return 'ИНН — только цифры, без пробелов и букв';
+    if (t.length === 10 || t.length === 12) return '';
+    return 'ИНН — 10 цифр у организации или 12 у ИП, введено ' + t.length;
+  }
+  function yearIssue(y) {
+    if (!Number.isInteger(y)) return 'Год — целое число, например 2026';
+    return (y < YEAR_MIN || y > YEAR_MAX) ? 'Год вне диапазона ' + YEAR_MIN + '–' + YEAR_MAX + ': ' + y : '';
+  }
+  function dupYears(years) {
+    const seen = {}, dup = [];
+    (years || []).forEach(function (y) {
+      const k = String(y.year);
+      if (seen[k]) { if (dup.indexOf(y.year) < 0) dup.push(y.year); } else seen[k] = 1;
+    });
+    return dup;
+  }
+  // Годы вне диапазона отчёта. Движок принимает 1900–2200 ради старых снимков,
+  // но в отчёт такие периоды попадать не должны — их отсекаем при загрузке проекта.
+  function pruneYears(companies) {
+    const dropped = [], kept = [];
+    (companies || []).forEach(function (c) {
+      const bad = [], good = [];
+      c.years.forEach(function (y) { (yearIssue(y.year) ? bad : good).push(y); });
+      if (bad.length) {
+        dropped.push({ name: c.name, years: bad.map(function (y) { return y.year; }) });
+        c.years = good;
+      }
+      if (c.years.length) kept.push(c);
+    });
+    return { companies: kept, dropped: dropped };
+  }
+
+  // Подсказка у поля: сообщение под ним и красная рамка вместо alert. Своя подсказка
+  // ищется по ключу поля, поэтому перерисованная форма не получает чужую ошибку,
+  // а отвязанное поле молча пропускается.
+  function setFieldIssue(el, msg) {
+    if (!el || !el.isConnected) return true;
+    const row = el.closest('.form-row') || el.parentNode;
+    const key = el.id || 'f';
+    let err = null;
+    Array.prototype.forEach.call(row.querySelectorAll('.f-err'), function (node) {
+      if (node.dataset.for === key) err = node;
+    });
+    if (!msg) {
+      if (err) err.remove();
+      el.removeAttribute('aria-invalid'); el.removeAttribute('aria-describedby');
+      return true;
+    }
+    if (!err) {
+      err = document.createElement('div');
+      err.className = 'f-err'; err.id = 'ferr-' + key; err.dataset.for = key;
+      row.appendChild(err);
+    }
+    err.textContent = msg;
+    el.setAttribute('aria-invalid', 'true');
+    el.setAttribute('aria-describedby', err.id);
+    return false;
+  }
+  // Первый год и число периодов считаются в одном месте: и живая подсказка, и
+  // «Создать» берут отсюда, поэтому проверка не расходится сама с собой.
+  const PLAN_DEFAULT_Y = 2023, PLAN_MAX_N = 8;
+  function planPeriods() {
+    const yEl = $('#nYear'), nEl = $('#nCount');
+    if (!yEl || !nEl) return null;
+    const y0 = parseInt(yEl.value, 10) || PLAN_DEFAULT_Y;   // пустое поле — как и при создании, 2023
+    const n = Math.max(1, Math.min(PLAN_MAX_N, parseInt(nEl.value, 10) || 3));
+    return { y0: y0, n: n, issue: yearIssue(y0) || yearIssue(y0 + n - 1) };
+  }
+  function planYearIssue() {
+    const plan = planPeriods();
+    if (!plan) return '';
+    setFieldIssue($('#nYear'), plan.issue);
+    return plan.issue;
   }
 
   function newCompanyDialog() {
     modal('Новая компания', 'Заполните реквизиты — отчётность можно ввести вручную или импортировать из XML ФНС.',
       '<div class="form-row"><label>Наименование</label><input id="nName" placeholder="Например, Северный завод"></div>' +
-      '<div class="form-2"><div class="form-row"><label>ИНН</label><input id="nInn" placeholder="10 или 12 цифр" inputmode="numeric"></div>' +
+      '<div class="form-2"><div class="form-row"><label>ИНН</label><input id="nInn" placeholder="10 или 12 цифр · можно не заполнять" inputmode="numeric"></div>' +
       '<div class="form-row"><label>Форма</label><select id="nForm"><option>ООО</option><option>АО</option><option>ПАО</option><option>ИП</option></select></div></div>' +
       '<div class="form-2"><div class="form-row"><label>Отрасль</label><select id="nIndustry">' + E.INDUSTRIES.map(i => '<option value="' + i.id + '">' + h(i.name) + '</option>').join('') + '</select></div>' +
       '<div class="form-row"><label>Регион</label><input id="nRegion" placeholder="Москва"></div></div>' +
-      '<div class="form-2"><div class="form-row"><label>Первый год</label><input id="nYear" type="number" value="2023"></div>' +
+      '<div class="form-2"><div class="form-row"><label>Первый год</label><input id="nYear" type="number" value="2023" min="1990" max="2030"></div>' +
       '<div class="form-row"><label>Количество периодов</label><input id="nCount" type="number" value="3" min="1" max="8"></div></div>' +
       '<div class="form-row"><label>Стартовые данные</label><select id="nTemplate"><option value="empty">Пустые формы</option><option value="demo">Типовой пример по отрасли</option><option value="copy">Копия текущей компании</option></select></div>',
       '<button class="btn ghost" data-act="close">Отмена</button><button class="btn primary" data-act="create-co">' + L.icon('plus', 14) + 'Создать</button>');
@@ -2309,9 +2929,16 @@
 
   function createCompany() {
     const name = ($('#nName').value || '').trim() || 'Новая компания';
-    const inn = ($('#nInn').value || '').replace(/\D/g, '') || String(Math.floor(1e9 + Math.random() * 8e9));
+    const innRaw = ($('#nInn').value || '').trim();
+    const innMsg = innIssue(innRaw);
+    if (innMsg) { setFieldIssue($('#nInn'), innMsg); $('#nInn').focus(); return; }
+    // ИНН не выдумываем: пустое поле остаётся пустым, настоящий номер
+    // подтянет импорт отчётности или его введут в карточке.
+    const inn = innRaw;
     const industry = $('#nIndustry').value, region = $('#nRegion').value.trim(), form = $('#nForm').value;
-    const y0 = parseInt($('#nYear').value, 10) || 2023, n = Math.max(1, Math.min(8, parseInt($('#nCount').value, 10) || 3));
+    const plan = planPeriods(); if (!plan) return;
+    if (plan.issue) { setFieldIssue($('#nYear'), plan.issue); $('#nYear').focus(); return; }
+    const y0 = plan.y0, n = plan.n;   // периоды идут подряд, поэтому повтор года здесь невозможен
     const tpl = $('#nTemplate').value;
     snapshot('создание компании');
     let years = [];
@@ -2332,8 +2959,15 @@
   }
 
   function deleteCompanies(ids) {
-    const names = S.companies.filter(c => ids.includes(c.id)).map(c => c.name);
+    const removed = S.companies.filter(c => ids.includes(c.id));
+    const names = removed.map(c => c.name);
+    backupBefore('удаление компании');
     snapshot('удаление: ' + names.join(', '));
+    if (removed.length) {
+      S.trash.unshift({ at: new Date().toISOString(), companies: clone(removed) });
+      S.trash = S.trash.slice(0, TRASH_MAX);
+      journalAdd({ act: 'удаление', note: names.join(', ') + ' → корзина' });
+    }
     S.companies = S.companies.filter(c => !ids.includes(c.id));
     S.ui.selected = S.ui.selected.filter(id => !ids.includes(id));
     if (!S.companies.find(c => c.id === S.activeId)) { S.activeId = S.companies[0] ? S.companies[0].id : null; S.yearIdx = S.companies[0] ? S.companies[0].years.length - 1 : 0; }
@@ -2355,47 +2989,869 @@
     });
     inp.click();
   }
-  function importXml() {
-    pickFile('.xml', function (buf, fname) {
-      const res = L.parseXmlBytes(buf);
-      const c = active(); if (!c) return toast('Сначала создайте компанию', 'bad');
-      snapshot('импорт XML');
-      let y = res.year ? c.years.find(v => v.year === res.year) : null;
-      let created = false;
-      if (!y && res.year) {
-        // Несовпадение года раньше молча перезаписывало активный год: теперь создаём отдельный,
-        // взяв за основу ближайший отчёт, чтобы баланс не остался полупустым.
-        const base = c.years[Math.min(S.yearIdx, c.years.length - 1)];
-        y = { year: res.year, data: Object.assign({}, base ? base.data : {}), extra: Object.assign({}, base && base.extra) };
-        c.years.push(y);
-        c.years.sort((x1, x2) => x1.year - x2.year);
-        S.yearIdx = c.years.indexOf(y);
-        created = true;
+  /* ==================================== хранилище: IndexedDB поверх localStorage */
+  // Копии и журнал перерастают 5 МБ localStorage: копии уходят в IndexedDB,
+  // а в localStorage остаётся зеркало последних пяти — на случай, если IDB нет.
+  const IDB_NAME = 'finspectr-store', IDB_VER = 1;
+  let idbDb = null, idbOk = false;
+  function idbOpen() {
+    if (idbDb) return Promise.resolve(idbDb);
+    return new Promise(function (res) {
+      let rq = null;
+      try { rq = indexedDB.open(IDB_NAME, IDB_VER); } catch (e) { return res(null); }
+      rq.onupgradeneeded = function () {
+        const db = rq.result;
+        ['backups', 'journal'].forEach(function (s) {
+          if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' });
+        });
+      };
+      rq.onsuccess = function () { idbDb = rq.result; idbOk = true; res(idbDb); };
+      rq.onerror = function () { res(null); };
+      rq.onblocked = function () { res(null); };
+    });
+  }
+  function idbPut(store, val) {
+    if (!val || !val.id) return;
+    idbOpen().then(function (db) {
+      if (!db) return;
+      try { db.transaction(store, 'readwrite').objectStore(store).put(val); } catch (e) { /* квота или приватный режим */ }
+    });
+  }
+  function idbDel(store, id) {
+    if (!id) return;
+    idbOpen().then(function (db) {
+      if (!db) return;
+      try { db.transaction(store, 'readwrite').objectStore(store).delete(id); } catch (e) { /* уже нет */ }
+    });
+  }
+  function idbList(store) {
+    return idbOpen().then(function (db) {
+      if (!db) return [];
+      return new Promise(function (res) {
+        try {
+          const rq = db.transaction(store).objectStore(store).getAll();
+          rq.onsuccess = function () { res(rq.result || []); };
+          rq.onerror = function () { res([]); };
+        } catch (e) { res([]); }
+      });
+    });
+  }
+
+  /* --------------------------------------------------- журнал изменений */
+  // Кто что менял: ручные правки ячеек, импорт, восстановления и удаления.
+  // Хранится списком строк, поэтому дешевле снимков и переживает перезагрузку.
+  const JOURNAL_KEY = 'finspectr.journal.v1';
+  const JOURNAL_MAX = 500;
+  let journal = [];
+  let journalTimer = null;
+  function journalRead() {
+    try {
+      const d = JSON.parse(localStorage.getItem(JOURNAL_KEY) || 'null');
+      journal = Array.isArray(d && d.items) ? d.items.filter(x => x && x.at && x.act) : [];
+    } catch (e) { journal = []; }
+  }
+  function journalSave() {
+    clearTimeout(journalTimer);
+    journalTimer = setTimeout(function () {
+      const items = journal.slice(0, JOURNAL_MAX);
+      try { localStorage.setItem(JOURNAL_KEY, JSON.stringify({ version: 1, items: items })); }
+      catch (e) {
+        journal = items.slice(0, 120);
+        try { localStorage.setItem(JOURNAL_KEY, JSON.stringify({ version: 1, items: journal })); } catch (e2) { /* места нет */ }
       }
-      if (!y) { y = c.years[Math.min(S.yearIdx, c.years.length - 1)]; }
-      Object.keys(res.data).forEach(k => { if (E.LINE_BY_CODE[k] && E.LINE_BY_CODE[k].input) y.data[k] = res.data[k]; });
-      REV++; save(); render();
-      toast('Импортировано строк: ' + res.count + ' → ' + (created ? 'создан год ' : 'год ') + y.year + ' (' + fname + ')', 'good', { label: 'Отменить', fn: undo });
+    }, 200);
+  }
+  function journalAdd(entry) {
+    const c = active();
+    journal.unshift({
+      at: new Date().toISOString(),
+      coId: entry.coId === undefined ? (c ? c.id : '') : entry.coId,
+      co: entry.co === undefined ? (c ? c.name : '') : entry.co,
+      act: entry.act,
+      note: entry.note || ''
+    });
+    if (journal.length > JOURNAL_MAX + 100) journal.length = JOURNAL_MAX;
+    journalSave();
+  }
+  function openJournal() {
+    const list = journal.slice(0, 200);
+    const body = list.length ? '<div style="max-height:52vh;overflow:auto">' + list.map(function (x) {
+      return '<div style="display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)">' +
+        '<span style="font:600 11px/1.4 var(--mono);color:var(--dim);white-space:nowrap">' + backupStamp(x.at) + '</span>' +
+        '<span style="flex:1"><b>' + h(x.act) + '</b> · ' + h(x.co || '—') +
+        (x.note ? '<div style="font-size:12px;color:var(--muted)">' + h(x.note) + '</div>' : '') + '</span></div>';
+    }).join('') + '</div>' : '<div class="empty" style="padding:20px"><p>Журнал пуст: правки, импорт и восстановления появятся здесь.</p></div>';
+    modal('Журнал изменений', 'Что и когда менялось в рабочем месте · последние ' + JOURNAL_MAX + ' записей', body,
+      '<button class="btn ghost" data-act="close">Закрыть</button>' +
+      (list.length ? '<button class="btn" data-act="journal-csv">Выгрузить CSV</button><button class="btn danger" data-act="journal-clear">Очистить</button>' : ''));
+  }
+  function journalCsv() {
+    if (!journal.length) return toast('Журнал пуст', 'info');
+    const lines = ['Дата;Компания;Действие;Детали'];
+    journal.forEach(function (x) {
+      const d = new Date(x.at);
+      const at = backupStamp(x.at) + '.' + d.getFullYear();
+      lines.push([at, x.co, x.act, x.note].map(function (v) {
+        return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+      }).join(';'));
+    });
+    L.download(new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }), 'finspectr-zhurnal.csv');
+    toast('Журнал выгружен в CSV', 'good');
+  }
+
+  /* ------------------------------------------------------ резервные копии */
+  const BACKUP_KEY = 'finspectr.backups.v1';
+  const BACKUP_KEEP = 20;       // обычных копий в IDB
+  const BACKUP_PIN_KEEP = 20;   // именованных контрольных точек
+  const BACKUP_MIRROR = 5;      // сколько держим в localStorage
+  let backupCache = [];
+  function backupsLocalRead() {
+    try {
+      const d = JSON.parse(localStorage.getItem(BACKUP_KEY) || 'null');
+      return d && Array.isArray(d.items) ? d.items.filter(b => b && typeof b.raw === 'string' && b.at) : [];
+    } catch (e) { return []; }
+  }
+  function backupsRead() { return backupCache; }
+  function backupsBudget() {
+    const kb = Math.round(backupCache.reduce((s, b) => s + (b.raw ? b.raw.length : 0), 0) / 1024);
+    return 'Копий: ' + backupCache.length + ' · ' + (kb ? kb + ' КБ' : 'пусто');
+  }
+  function updateStoreBudget() {
+    const el = $('#hpStore'); if (!el) return;
+    if (!navigator.storage || !navigator.storage.estimate) return;
+    navigator.storage.estimate().then(function (q) {
+      if (!q || !q.quota) return;
+      const pct = Math.round((q.usage || 0) / q.quota * 100);
+      el.textContent = backupsBudget() + ' · занято ' + pct + '% хранилища браузера';
+    }).catch(function () { /* старый браузер */ });
+  }
+  function backupsLoad() {
+    backupCache = backupsLocalRead();
+    idbList('backups').then(function (list) {
+      if (!list.length) return;
+      const seen = {};
+      backupCache.forEach(function (b) { seen[b.at] = 1; });
+      list.forEach(function (b) { if (b && b.at && !seen[b.at]) backupCache.push(b); });
+      backupCache.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+      if (!$('#histPop').hidden) histRender();
     });
   }
-  // Общий приём таблицы отчётности для CSV и XLSX: строка 1 — заголовок, колонка 1 — код
-  // строки (1150, x_amort…), колонки с годами — значения. Разбор и запись — в движке:
-  // выгрузка и обратная загрузка проверяются одними и теми же функциями.
-  function applyStatement(head, rows, tag, opts) {
-    opts = opts || {};
-    const c = active(); if (!c) { toast('Сначала создайте компанию', 'bad'); return 0; }
-    if (!opts.skipSnapshot) snapshot(tag);
-    const count = E.statementRows(c, head, rows);
-    S.yearIdx = c.years.length - 1; REV++; save(); render();
-    if (!opts.silent) toast('Импортировано значений: ' + count, 'good', { label: 'Отменить', fn: undo });
-    return count;
+  function backupStamp(at) {
+    const d = new Date(at), p = function (n) { return ('0' + n).slice(-2); };
+    return p(d.getDate()) + '.' + p(d.getMonth() + 1) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
-  function importCsv() {
-    pickFile('.csv,.txt', function (buf) {
-      const t = E.readStatementCsv(L.decodeText(buf));
-      applyStatement(t.head, t.rows, 'импорт CSV');
+  function backupTrim() {
+    const pinned = [], plain = [];
+    backupCache.forEach(b => (b.pinned ? pinned : plain).push(b));
+    const removed = pinned.slice(BACKUP_PIN_KEEP).concat(plain.slice(BACKUP_KEEP));
+    backupCache = pinned.slice(0, BACKUP_PIN_KEEP).concat(plain.slice(0, BACKUP_KEEP))
+      .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    return removed;
+  }
+  function backupsMirror() {
+    try {
+      localStorage.setItem(BACKUP_KEY, JSON.stringify({ version: 1, items: backupCache.slice(0, BACKUP_MIRROR) }));
+      return true;
+    } catch (e) { return false; }
+  }
+  // Снимок рабочего места перед необратимой операцией: свежая копия первой.
+  function backupBefore(label, opts) {
+    const o = opts || {};
+    const at = new Date().toISOString();
+    const entry = {
+      id: 'b' + at.replace(/\D/g, '') + Math.random().toString(36).slice(2, 6),
+      at: at, label: label, name: o.name || '', pinned: !!o.pinned,
+      raw: JSON.stringify({
+        companies: S.companies, params: S.params, activeId: S.activeId,
+        savedViews: S.ui.savedViews, yearIdx: S.yearIdx
+      })
+    };
+    backupCache.unshift(entry);
+    const removed = backupTrim();
+    const ok = backupsMirror();
+    idbPut('backups', entry);
+    removed.forEach(b => idbDel('backups', b.id || b.at));
+    if (!ok && !idbOk) toast('Резервная копия не поместилась: в хранилище браузера нет места', 'bad');
+    return ok || idbOk;
+  }
+  function backupEntry(at) { return backupCache.find(b => b.at === at) || null; }
+  function yearDiff(a, b) {
+    const A = {}, B = {};
+    ((a && a.years) || []).forEach(y => { A[y.year] = JSON.stringify(y.data) + JSON.stringify(y.extra || {}); });
+    ((b && b.years) || []).forEach(y => { B[y.year] = JSON.stringify(y.data) + JSON.stringify(y.extra || {}); });
+    const out = [];
+    Object.keys(B).forEach(function (y) { if (A[y] !== B[y]) out.push(+y); });
+    Object.keys(A).forEach(function (y) { if (!(y in B)) out.push(+y); });
+    return out.sort();
+  }
+  // Что изменится, если восстановить копию: сравнение с текущим портфелем.
+  function backupPlan(at) {
+    const b = backupEntry(at);
+    if (!b) return null;
+    let d = null;
+    try { d = JSON.parse(b.raw); } catch (e) { return null; }
+    const cos = d ? E.sanitizeCompanies(d.companies) : [];
+    if (!cos.length) return null;
+    const cur = {}, old = {};
+    S.companies.forEach(c => { cur[c.id] = c; });
+    cos.forEach(c => { old[c.id] = c; });
+    return {
+      b: b, data: d, companies: cos,
+      added: cos.filter(c => !cur[c.id]).map(c => ({ id: c.id, name: c.name })),
+      removed: S.companies.filter(c => !old[c.id]).map(c => ({ id: c.id, name: c.name })),
+      changed: cos.filter(c => cur[c.id] && JSON.stringify(cur[c.id]) !== JSON.stringify(c))
+        .map(c => ({ id: c.id, name: c.name, years: yearDiff(cur[c.id], c) }))
+    };
+  }
+  function openBackup(at) {
+    const pl = backupPlan(at);
+    if (!pl) { toast('Копия не читается или в ней нет компаний с периодами', 'bad'); return; }
+    const line = function (label, value) {
+      return '<div style="display:flex;gap:10px;padding:5px 0;border-bottom:1px solid var(--line)">' +
+        '<span style="color:var(--muted);min-width:150px">' + label + '</span><span>' + value + '</span></div>';
+    };
+    const coRow = function (name, sub, btn) {
+      return '<div style="display:flex;gap:8px;align-items:center;padding:5px 0">' +
+        '<span style="flex:1">' + name + '<span style="color:var(--muted);font-size:11.5px"> ' + sub + '</span></span>' + (btn || '') + '</div>';
+    };
+    const body = '<div class="hint-box" style="margin-bottom:10px">' +
+        (pl.b.name ? '<b>' + h(pl.b.name) + '</b> · ' : '') + h(pl.b.label) + '</div>' +
+      line('Компаний в копии', pl.companies.length) +
+      line('Вернутся', pl.added.length ? h(pl.added.slice(0, 5).map(c => c.name).join(', ')) + (pl.added.length > 5 ? ' и ещё ' + (pl.added.length - 5) : '') : 'нет') +
+      line('Пропадут из портфеля', pl.removed.length ? h(pl.removed.slice(0, 5).map(c => c.name).join(', ')) + (pl.removed.length > 5 ? ' и ещё ' + (pl.removed.length - 5) : '') : 'нет') +
+      line('Изменятся', pl.changed.length ? String(pl.changed.length) + ' ' + plural(pl.changed.length, ['компания', 'компании', 'компаний']) : 'нет') +
+      (pl.changed.length ? '<div style="margin-top:10px"><div class="hp-sec" style="padding-left:0">По компаниям</div>' +
+        pl.changed.slice(0, 8).map(c => coRow(h(c.name), c.years.length ? 'годы ' + c.years.join(', ') : 'карточка',
+          '<button class="btn sm" data-act="restore-backup-co" data-at="' + h(pl.b.at) + '" data-id="' + h(c.id) + '">Вернуть эту</button>')).join('') +
+        (pl.changed.length > 8 ? '<div style="font-size:12px;color:var(--muted)">и ещё ' + (pl.changed.length - 8) + '</div>' : '') + '</div>' : '');
+    modal('Резервная копия · ' + backupStamp(pl.b.at), 'Сравнение с текущим рабочим местом', body,
+      '<button class="btn ghost" data-act="close">Отмена</button>' +
+      '<button class="btn primary" data-act="restore-backup-all" data-at="' + h(pl.b.at) + '">Восстановить всё</button>');
+  }
+  function restoreBackup(at) {
+    const pl = backupPlan(at);
+    if (!pl) { toast('Копия не читается или в ней нет компаний с периодами', 'bad'); return; }
+    snapshot('восстановление копии («' + pl.b.label + '»)');
+    S.companies = pl.companies;
+    S.params = sanitizeParams(pl.data.params);
+    if (Array.isArray(pl.data.savedViews)) {
+      S.ui.savedViews = pl.data.savedViews.filter(v => v && typeof v.id === 'string' && typeof v.name === 'string' && v.ui && typeof v.ui === 'object');
+    }
+    const keep = pl.companies.find(c => c.id === pl.data.activeId) || pl.companies[0];
+    S.activeId = keep.id;
+    S.yearIdx = Math.min(Math.max(0, parseInt(pl.data.yearIdx, 10) || 0), keep.years.length - 1);
+    journalAdd({ act: 'восстановление', note: 'всё рабочее место из копии ' + backupStamp(pl.b.at) + ' («' + pl.b.label + '»)' });
+    REV++; histClose(false); closeOverlays(); save(); render();
+    toast('Восстановлено состояние на ' + backupStamp(pl.b.at) + ' · компаний: ' + pl.companies.length, 'good', { label: 'Отменить', fn: undo });
+  }
+  function restoreBackupCompany(at, id) {
+    const pl = backupPlan(at);
+    if (!pl) return;
+    const src = pl.companies.find(c => c.id === id);
+    if (!src) return toast('В копии нет такой компании', 'bad');
+    snapshot('восстановление «' + src.name + '» из копии');
+    const i = S.companies.findIndex(c => c.id === id);
+    if (i >= 0) S.companies[i] = src; else S.companies.unshift(src);
+    S.activeId = src.id; S.yearIdx = src.years.length - 1;
+    journalAdd({ coId: src.id, co: src.name, act: 'восстановление', note: 'компания из копии ' + backupStamp(pl.b.at) });
+    REV++; closeOverlays(); save(); render();
+    toast('«' + src.name + '» восстановлена из копии', 'good', { label: 'Отменить', fn: undo });
+  }
+  function checkpointDialog() {
+    modal('Контрольная точка', 'Снимок всего рабочего места с названием: его видно в истории, он не вытесняется обычными копиями.',
+      '<div class="form-row"><label>Название точки</label><input id="cpName" placeholder="Например, отчётность за 2025 сдана"></div>',
+      '<button class="btn ghost" data-act="close">Отмена</button><button class="btn primary" data-act="checkpoint-ok">Сохранить точку</button>');
+  }
+  function checkpointSave() {
+    const box = $('#cpName');
+    const name = ((box && box.value) || '').trim().slice(0, 60) || 'Контрольная точка';
+    if (!backupBefore('контрольная точка', { name: name, pinned: true })) { closeOverlays(); return; }
+    closeOverlays();
+    journalAdd({ act: 'копия', note: 'контрольная точка «' + name + '»' });
+    toast('Точка «' + name + '» сохранена', 'good');
+  }
+
+  /* --------------------------------------------------- корзина компаний */
+  const TRASH_DAYS = 30, TRASH_MAX = 40;
+  function trashPurge() {
+    const list = Array.isArray(S.trash) ? S.trash : [];
+    const keep = list.filter(t => t && t.at && Array.isArray(t.companies) && t.companies.length &&
+      (Date.now() - Date.parse(t.at)) < TRASH_DAYS * 864e5);
+    if (keep.length !== list.length) S.trash = keep;
+  }
+  function trashCount() {
+    return (S.trash || []).reduce((n, t) => n + ((t.companies || []).length), 0);
+  }
+  function openTrash() {
+    const items = S.trash || [];
+    const body = items.length ? items.map(function (t) {
+      return '<div class="hint-box" style="margin:0 0 8px">' + (t.companies || []).map(function (c, j) {
+        return '<div style="display:flex;gap:8px;align-items:center;padding:4px 0">' +
+          '<span style="flex:1">' + h(c.name) + ' <span style="color:var(--muted);font-size:11.5px">' +
+            h(c.inn || 'без ИНН') + ' · лет: ' + ((c.years || []).length) + '</span></span>' +
+          '<button class="btn sm" data-act="trash-restore" data-i="' + items.indexOf(t) + '" data-j="' + j + '">Вернуть</button>' +
+          '<button class="btn sm ghost" data-act="trash-drop" data-i="' + items.indexOf(t) + '" data-j="' + j + '">Удалить</button></div>';
+      }).join('') + '<div style="font-size:11px;color:var(--dim)">удалено ' + backupStamp(t.at) + '</div></div>';
+    }).join('') : '<div class="empty" style="padding:20px"><p>Корзина пуста.</p></div>';
+    modal('Корзина компаний', 'Удалённые компании хранятся ' + TRASH_DAYS + ' дней и возвращаются с данными.', body,
+      '<button class="btn ghost" data-act="close">Закрыть</button>' +
+      (items.length ? '<button class="btn danger" data-act="trash-clear">Очистить корзину</button>' : ''));
+  }
+  function trashRestore(i, j) {
+    const t = (S.trash || [])[i];
+    if (!t || !t.companies[j]) return;
+    const clean = E.sanitizeCompanies([t.companies[j]]);
+    if (!clean.length) return toast('У этой компании нет периодов отчётности', 'bad');
+    const c = clean[0];
+    t.companies.splice(j, 1);
+    if (!t.companies.length) S.trash.splice(i, 1);
+    if (S.companies.some(x => x.id === c.id)) c.id = uid();
+    snapshot('восстановление из корзины');
+    S.companies.unshift(c); S.activeId = c.id; S.yearIdx = c.years.length - 1;
+    journalAdd({ coId: c.id, co: c.name, act: 'восстановление', note: 'из корзины' });
+    REV++; save(); render(); openTrash();
+    toast('«' + c.name + '» возвращена в портфель', 'good', { label: 'Отменить', fn: undo });
+  }
+  function trashDrop(i, j) {
+    const t = (S.trash || [])[i];
+    if (!t || !t.companies[j]) return;
+    const name = t.companies[j].name;
+    t.companies.splice(j, 1);
+    if (!t.companies.length) S.trash.splice(i, 1);
+    save(); render(); openTrash();
+    toast('«' + name + '» удалена навсегда', 'bad');
+  }
+
+  /* ------------------------------------------------ импорт: подготовка */
+  const IMPORT_MAP_KEY = 'finspectr.import-map.v1';
+  const IMPORT_LOG_KEY = 'finspectr.imports.v1';
+  let importMap = { codes: {} };
+  let importLog = [];
+  let batchItems = null;
+  const SCALES = [
+    { v: 1, t: 'как в файле (руб.)' },
+    { v: 1000, t: 'тыс. руб. (×1000)' },
+    { v: 1000000, t: 'млн руб. (×1 000 000)' }
+  ];
+  function mapRead() {
+    try {
+      const d = JSON.parse(localStorage.getItem(IMPORT_MAP_KEY) || 'null');
+      if (d && d.codes && typeof d.codes === 'object') importMap = { codes: d.codes };
+    } catch (e) { importMap = { codes: {} }; }
+  }
+  function mapWrite() {
+    try { localStorage.setItem(IMPORT_MAP_KEY, JSON.stringify({ version: 1, codes: importMap.codes })); } catch (e) { /* места нет */ }
+  }
+  function logRead() {
+    try {
+      const d = JSON.parse(localStorage.getItem(IMPORT_LOG_KEY) || 'null');
+      importLog = Array.isArray(d && d.items) ? d.items.filter(x => x && x.coId && x.at) : [];
+    } catch (e) { importLog = []; }
+  }
+  function logWrite() {
+    try { localStorage.setItem(IMPORT_LOG_KEY, JSON.stringify({ version: 1, items: importLog.slice(0, 30) })); } catch (e) { /* места нет */ }
+  }
+  // Хэш содержимого файла: не криптография, а «этот же файл или другой».
+  function hashOf(src) {
+    const text = typeof src === 'string' ? src : L.decodeText(src);
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return 'f' + h.toString(16) + '-' + text.length.toString(16);
+  }
+  function scaleHint(text) {
+    const s = String(text || '');
+    if (/млн\.?\s*(руб|₽)|million/i.test(s)) return 1000000;
+    if (/тыс\.?\s*(руб|₽)|thousand/i.test(s)) return 1000;
+    return 1;
+  }
+  function bookText(book) {
+    const parts = [];
+    (book || []).forEach(function (s) { (s.rows || []).forEach(function (r) { parts.push((r || []).join(' ')); }); });
+    return parts.join(' ').slice(0, 40000);
+  }
+  function applyCodeMap(rows) {
+    const m = importMap.codes;
+    if (!Object.keys(m).length) return rows;
+    return rows.map(function (r) {
+      const src = String((r && r[0]) == null ? '' : r[0]).trim();
+      const dst = m[src];
+      return dst ? [dst].concat(r.slice(1)) : r;
     });
   }
+  const IMPORT_TARGETS = Object.keys(E.LINE_BY_CODE).filter(k => E.LINE_BY_CODE[k].input).sort();
+  // Карточка без ИНН с тем же названием: единственная — иначе выбор неоднозначен.
+  function blankByName(name) {
+    const title = cleanCompanyName(name || '').toLowerCase();
+    if (!title) return null;
+    const list = S.companies.filter(c => !c.inn && isEmptyCompany(c) && cleanCompanyName(c.name).toLowerCase() === title);
+    return list.length === 1 ? list[0] : null;
+  }
+  function sameName(a, b) {
+    const x = cleanCompanyName(a || '').toLowerCase();
+    return !!x && x === cleanCompanyName(b || '').toLowerCase();
+  }
+  function newCompanyFor(meta) {
+    const m = meta || {};
+    return {
+      id: uid(), name: cleanCompanyName(m.name || '') || (m.inn ? 'Компания ' + m.inn : 'Компания из отчёта'),
+      inn: m.inn || '', industry: 'manufact', region: m.region || '', form: m.form || formOfName(m.name || ''),
+      kpp: m.kpp || '', ogrn: m.ogrn || '', okpo: m.okpo || '', okved: m.okved || '', address: m.address || '',
+      tags: [], note: '', years: [], created: new Date().toISOString().slice(0, 10), starred: false
+    };
+  }
+  // Реквизиты, которые переносятся из выгрузки ФНС. Пустое поле карточки
+  // заполняется, введённое вручную не перезаписывается.
+  const REQ_FIELDS = [['inn', 'ИНН'], ['kpp', 'КПП'], ['ogrn', 'ОГРН'], ['okpo', 'ОКПО'], ['okved', 'ОКВЭД'], ['address', 'Адрес'], ['region', 'Регион']];
+  function missingRequisites(c, meta) {
+    const m = meta || {};
+    return REQ_FIELDS.filter(f => m[f[0]] && !c[f[0]]).map(f => ({ key: f[0], label: f[1], value: m[f[0]] }));
+  }
+  function fillRequisites(c, meta) {
+    const add = missingRequisites(c, meta);
+    add.forEach(r => { c[r.key] = r.value; });
+    return add;
+  }
+  // Выбранная компания важнее ИНН: пустая карточка или карточка с тем же
+  // названием принимает файл, совпадение ИНН — та же организация.
+  function reportFits(act, meta) {
+    if (act.inn) return !!meta.inn && act.inn === meta.inn;
+    return isEmptyCompany(act) || (!meta.inn && sameName(act.name, meta.name));
+  }
+  // Компания для файла: по ИНН, затем единственная пустая карточка с тем же именем.
+  function resolveTarget(meta) {
+    const m = meta || {};
+    const byInn = m.inn ? S.companies.find(c => c.inn === m.inn) : null;
+    if (byInn) return { company: byInn, isNew: false, kind: 'inn' };
+    const blank = blankByName(m.name);
+    if (blank) return { company: blank, isNew: false, kind: 'blank' };
+    return { company: newCompanyFor(m), isNew: true, kind: 'new' };
+  }
+  function reportTarget(cand) {
+    const meta = cand.meta || {};
+    const act = active();
+    if (act && reportFits(act, meta)) return { company: act, isNew: false, kind: 'active' };
+    return resolveTarget(meta);
+  }
+  // Выбор в окне и запись берут карточку одной функцией: показанное и запишется.
+  function choiceCompany(v, meta) {
+    if (v === 'active') return active();
+    if (v === 'inn') return meta.inn ? S.companies.find(c => c.inn === meta.inn) || null : null;
+    if (v === 'blank') return blankByName(meta.name);
+    return null;
+  }
+  function targetOptions(p) {
+    const meta = p.meta || {};
+    const act = active();
+    const out = [];
+    if (act) out.push({ v: 'active', t: 'Выбранная: ' + act.name + (act.inn ? ' · ИНН ' + act.inn : ' · без ИНН') });
+    const inn = choiceCompany('inn', meta);
+    if (inn && (!act || inn.id !== act.id)) out.push({ v: 'inn', t: 'Найти по ИНН ' + meta.inn + ': ' + inn.name });
+    const blank = choiceCompany('blank', meta);
+    if (blank && (!act || blank.id !== act.id) && (!inn || inn.id !== blank.id)) out.push({ v: 'blank', t: 'Пустая карточка: ' + blank.name });
+    out.push({ v: 'new', t: 'Новая компания' + (meta.inn ? ' · ИНН ' + meta.inn : (meta.name ? ': ' + cleanCompanyName(meta.name) : '')) });
+    return out;
+  }
+  function pickTarget(p, v) {
+    const c = choiceCompany(v, p.meta || {});
+    if (c) { p.company = c; p.isNew = false; p.targetKind = v; return; }
+    p.company = newCompanyFor(p.meta || {});
+    p.isNew = true;
+    p.targetKind = 'new';
+  }
+  // Таблицы значений — в выбранную компанию; в пакете без метаданных — своя карточка.
+  function candidateTarget(cand, inBatch) {
+    if (!inBatch && active()) return { company: active(), isNew: false };
+    const base = String(cand.name || 'импорт').replace(/\.[^.]+$/, '');
+    return { company: newCompanyFor({ name: 'Компания «' + base + '»' }), isNew: true };
+  }
+  function importLogAdd(c, p, plan) {
+    const values = {};
+    plan.cells.forEach(function (x) { values[x.year + '|' + x.key + '|' + x.field] = x.val; });
+    importLog = importLog.filter(x => !(x.coId === c.id && x.hash && x.hash === p.hash));
+    importLog.unshift({
+      coId: c.id, co: c.name, hash: p.hash || '', name: p.name || '',
+      at: new Date().toISOString(), values: values, count: plan.cells.length
+    });
+    if (importLog.length > 30) importLog = importLog.slice(0, 30);
+    logWrite();
+  }
+  function importMemoryNote(c, p) {
+    const prev = importLog.filter(x => x.coId === c.id).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+    if (!prev) return '';
+    if (p.hash && prev.hash === p.hash) return 'Этот файл уже загружали ' + backupStamp(prev.at) + ' — значения не изменились.';
+    return 'Прошлая загрузка: ' + backupStamp(prev.at) + (prev.name ? ' (' + h(prev.name) + ')' : '') + '.';
+  }
+
+  /* ------------------------------------------------ импорт: план и окно */
+  // План не запоминается: он пересчитывается по тем же строкам и живой компании
+  // и в предпросмотре, и при записи, поэтому показанное и записанное не расходятся.
+  const yearsText = list => list.join(', ');
+  // Компания из портфеля: при записи берём ту же карточку по id, а не копию.
+  function liveCompany(p) {
+    return p.isNew ? p.company : (S.companies.find(x => x.id === p.company.id) || p.company);
+  }
+  function planFor(p) {
+    return E.planStatement(liveCompany(p), p.head, p.rows, { scale: p.scale, years: p.years });
+  }
+  function importBody(p, plan) {
+    const c = liveCompany(p);
+    const changedYears = [];
+    plan.changed.forEach(function (cell) { if (changedYears.indexOf(cell.year) < 0) changedYears.push(cell.year); });
+    const shown = y => plan.cells.some(c => c.year === y);
+    const addedYears = plan.years.filter(y => !y.exists && shown(y.year)).map(y => y.year);
+    const overYears = plan.years.filter(y => y.exists && shown(y.year) && changedYears.indexOf(y.year) >= 0).map(y => y.year);
+    const sameYears = plan.years.filter(y => y.exists && shown(y.year) && changedYears.indexOf(y.year) < 0).map(y => y.year);
+    const row = function (label, value) {
+      return '<div style="display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)">' +
+        '<span style="color:var(--muted);min-width:150px">' + label + '</span><span>' + value + '</span></div>';
+    };
+    const scaleSel = '<div class="form-row" style="margin:12px 0 0"><label>Единицы в файле</label>' +
+      '<select id="impScale" data-act="import-scale">' + SCALES.map(s =>
+        '<option value="' + s.v + '"' + (s.v === p.scale ? ' selected' : '') + '>' + s.t + '</option>').join('') + '</select></div>';
+    const yearPick = plan.years.length > 1 ? '<div class="form-row" style="margin-top:8px"><label>Годы</label>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap">' + plan.years.map(function (y) {
+        const on = !p.years || p.years.indexOf(y.year) >= 0;
+        return '<label style="display:flex;gap:5px;align-items:center;font:500 12px/1 var(--mono)">' +
+          '<input type="checkbox" data-act="import-year" data-year="' + y.year + '"' + (on ? ' checked' : '') + '>' + y.year + '</label>';
+      }).join('') + '</div></div>' : '';
+    const overwrite = plan.overwritten ? '<details style="margin-top:10px"><summary style="cursor:pointer;color:var(--amber)">' +
+      'Перезапись: ' + plan.overwritten + ' ' + plural(plan.overwritten, ['ячейка', 'ячейки', 'ячеек']) + ' — что изменится</summary>' +
+      '<div style="max-height:170px;overflow:auto;margin-top:6px;font:500 11.5px/1.6 var(--mono)">' +
+      plan.changed.filter(x => x.before !== undefined && x.before !== null).slice(0, 60).map(x =>
+        x.key + ' · ' + x.year + ': ' + fmt(x.before, 2) + ' → ' + fmt(x.val, 2)).join('<br>') +
+      (plan.overwritten > 60 ? '<br>… и ещё ' + (plan.overwritten - 60) : '') + '</div></details>' : '';
+    const unknown = plan.unknown.length ? '<div class="hint-box" style="margin-top:10px;border-color:color-mix(in srgb, var(--amber) 45%, transparent)">' +
+      '<b style="color:var(--amber)">Незнакомые коды: ' + plan.unknown.length + '.</b> Можно указать строку — соответствие запомнится для следующих файлов.' +
+      plan.unknown.slice(0, 8).map(function (code) {
+        return '<div style="display:flex;gap:8px;align-items:center;margin-top:6px">' +
+          '<span style="font:600 12px/1 var(--mono);min-width:64px">' + h(code) + '</span>' +
+          '<select data-act="import-map" data-code="' + h(code) + '" style="flex:1">' +
+          '<option value="">— пропустить —</option>' +
+          IMPORT_TARGETS.map(t => '<option value="' + t + '">' + t + ' · ' + h((E.LINE_BY_CODE[t] && E.LINE_BY_CODE[t].name) || '') + '</option>').join('') +
+          '</select></div>';
+      }).join('') +
+      (plan.unknown.length > 8 ? '<div style="margin-top:6px;font-size:12px">и ещё ' + (plan.unknown.length - 8) + ' — они пропускаются</div>' : '') +
+      '<div style="margin-top:8px"><button class="btn sm ghost" data-act="import-map-reset">Сбросить запомненные соответствия (' + Object.keys(importMap.codes).length + ')</button></div></div>' : '';
+    const mem = importMemoryNote(c, p);
+    const meta = p.meta || {};
+    const fileReqs = p.kind === 'report' ? REQ_FIELDS.filter(f => f[0] !== 'inn' && meta[f[0]]) : [];
+    const addReqs = fileReqs.filter(f => !c[f[0]]);
+    const reqRow = fileReqs.length ? row('Реквизиты в файле',
+      fileReqs.map(f => h(f[1] + ': ' + meta[f[0]])).join('<br>') +
+      '<div style="font-size:11.5px;color:var(--muted);margin-top:4px">' +
+      (p.isNew ? 'Запишутся в новую карточку: ' + h(fileReqs.map(f => f[1]).join(', '))
+        : addReqs.length ? 'Добавятся в карточку: ' + h(addReqs.map(f => f[1]).join(', ')) : 'в карточке уже заполнены') +
+      '</div>') : '';
+    const targetPick = p.kind === 'report' ? '<div class="form-row" style="margin-top:10px"><label>Куда загрузить</label>' +
+      '<select data-act="import-target" style="flex:1">' + targetOptions(p).map(o =>
+        '<option value="' + o.v + '"' + (o.v === p.targetKind ? ' selected' : '') + '>' + h(o.t) + '</option>').join('') + '</select></div>' : '';
+    const innWarn = p.kind === 'report' && p.targetKind === 'active' && meta.inn && c.inn && meta.inn !== c.inn
+      ? '<div class="hint-box" style="margin-top:10px;border-color:color-mix(in srgb, var(--red) 45%, transparent)">' +
+        'В файле ИНН ' + h(meta.inn) + ', у компании — ' + h(c.inn) + '. Если это разные организации, выберите «Новая компания» или «Найти по ИНН».</div>'
+      : '';
+    return '<div class="hint-box" style="margin-bottom:10px"><b>' +
+        (p.isNew ? 'Новая компания' : h(c.name)) + '</b>' +
+        (c.inn || p.inn ? ' · ИНН ' + h(c.inn || p.inn) : ' · ИНН не задан') +
+        (p.isNew ? '' : ' · ' + c.years.length + ' ' + plural(c.years.length, ['период', 'периода', 'периодов'])) +
+        (p.name ? '<div style="font-size:11.5px;color:var(--muted);margin-top:4px">' + h(p.name) + (p.sheet ? ' · лист «' + h(p.sheet) + '»' : '') + '</div>' : '') +
+      '</div>' +
+      row('Распознано', plan.cells.length + ' ' + plural(plan.cells.length, ['значение', 'значения', 'значений']) +
+        ' в ' + plan.rowsRecognized + ' ' + plural(plan.rowsRecognized, ['строке', 'строках', 'строках']) +
+        ' из ' + plan.rowsRead) +
+      row('Незнакомые коды', plan.unknown.length
+        ? h(plan.unknown.slice(0, 8).join(', ')) + (plan.unknown.length > 8 ? ' и ещё ' + (plan.unknown.length - 8) : '')
+        : 'нет') +
+      row('Пустые ячейки', plan.emptyCells ? 'пропущено ' + plan.emptyCells : 'нет') +
+      row('Годы добавятся', addedYears.length ? yearsText(addedYears) : 'нет') +
+      row('Годы перезапишутся', overYears.length ? yearsText(overYears) : 'нет') +
+      (sameYears.length ? row('Без изменений', yearsText(sameYears)) : '') +
+      row('Ячейки', 'изменится ' + plan.changed.length + ' · новых ' + plan.added +
+        ' · перезаписано ' + plan.overwritten + ' · без изменений ' + plan.same) +
+      reqRow + targetPick + innWarn +
+      (p.kind === 'report' && p.isNew && active()
+        ? '<div class="hint-box" style="margin-top:10px">Файл ляжет в новую компанию' +
+          (meta.inn ? ' · ИНН ' + h(meta.inn) : '') + '. ' +
+          '<button class="btn sm" data-act="import-use-active" style="margin-left:6px">Загрузить в выбранную «' +
+          h(active().name) + '»</button></div>'
+        : '') +
+      (mem ? '<div class="hint-box" style="margin-top:10px;font-size:12px">' + mem + '</div>' : '') +
+      scaleSel + yearPick + overwrite + unknown;
+  }
+  function importFoot(p, plan) {
+    return '<button class="btn ghost" data-act="close">Отмена</button>' +
+      '<button class="btn primary" data-act="apply-import">' + L.icon('check', 14) + 'Импортировать ' +
+      plan.cells.length + ' ' + plural(plan.cells.length, ['значение', 'значения', 'значений']) + '</button>';
+  }
+  function paintImportModal() {
+    const p = pendingImport;
+    if (!p) return;
+    let plan;
+    try { plan = planFor(p); }
+    catch (e) { toast('Импорт: ' + e.message, 'bad'); return; }
+    $('#modalTitle').textContent = p.title || 'Импорт отчётности';
+    $('#modalSub').textContent = p.sub || '';
+    $('#modalBody').innerHTML = importBody(p, plan);
+    $('#modalFoot').innerHTML = importFoot(p, plan);
+  }
+  // Одна компания и один план для окна: запись берёт ровно то, что показано.
+  function pendingFor(cand, inBatch) {
+    const target = cand.kind === 'report' ? reportTarget(cand) : candidateTarget(cand, inBatch);
+    return {
+      head: cand.head, rows: applyCodeMap(cand.rows), rawRows: cand.rows,
+      company: target.company, isNew: target.isNew,
+      kind: cand.kind || 'values', tag: cand.tag || 'импорт',
+      inn: (cand.meta && cand.meta.inn) || '',
+      scale: cand.scale || 1, years: null,
+      name: cand.name || '', sheet: cand.sheet || '', hash: cand.hash || '',
+      meta: cand.meta || {}, targetKind: target.kind || (target.isNew ? 'new' : 'active'),
+      title: cand.title || 'Импорт отчётности', sub: cand.sub || ''
+    };
+  }
+  function beginPreview(cand) {
+    if (!cand) return;
+    const p = pendingFor(cand, false);
+    let plan;
+    try { plan = planFor(p); } catch (e) { toast('Импорт: ' + e.message, 'bad'); return; }
+    pendingImport = p;
+    modal(p.title, p.sub, importBody(p, plan), importFoot(p, plan));
+  }
+  // Одна запись для окна и пакета: карточка, значения и журнал в одном месте.
+  function commitPlan(c, p, plan) {
+    if (p.isNew) S.companies.unshift(c);
+    E.applyStatementPlan(c, plan);
+    fillRequisites(c, p.meta || {});
+    S.activeId = c.id;
+    S.yearIdx = c.years.length - 1;
+    importLogAdd(c, p, plan);
+    journalAdd({
+      coId: c.id, co: c.name, act: 'импорт',
+      note: (p.name ? p.name + ': ' : '') + plan.cells.length + ' значений, изменено ' + plan.changed.length +
+        (plan.overwritten ? ', перезаписано ' + plan.overwritten : '')
+    });
+  }
+  function applyPendingImport() {
+    const p = pendingImport;
+    pendingImport = null;
+    if (!p) { closeOverlays(); return; }
+    closeOverlays();
+    const c = liveCompany(p);
+    if (!p.isNew && S.companies.indexOf(c) < 0) { toast('Компания из импорта больше не в портфеле — повторите импорт', 'bad'); return; }
+    let plan;
+    try { plan = planFor(p); } catch (e) { toast('Импорт: ' + e.message, 'bad'); return; }
+    if (!plan.cells.length) { toast('Импортировать нечего: значения не распознаны', 'bad'); return; }
+    backupBefore(p.tag);
+    snapshot(p.tag);
+    commitPlan(c, p, plan);
+    REV++; save(); render();
+    const years = plan.years.map(y => y.year);
+    const span = years.length > 1 ? years[0] + '–' + years[years.length - 1] : String(years[0]);
+    const extra = plan.overwritten ? ' · перезаписано ' + plan.overwritten : '';
+    toast(p.kind === 'report'
+      ? (p.isNew ? 'Создана «' : 'Обновлена «') + c.name + '»: ' + plan.cells.length + ' значений за ' + span + extra
+      : 'Из файла импортировано значений: ' + plan.cells.length + extra,
+      'good', { label: 'Отменить', fn: undo });
+  }
+
+  /* ------------------------------------------- импорт: годы из заголовка */
+  function yearFromName(name) {
+    const m = String(name || '').match(/(19|20)\d{2}/g);
+    return m ? +m[m.length - 1] : 0;
+  }
+  let yearSetupCand = null;
+  function openYearSetup(cand) {
+    const guess = yearFromName(cand.name);
+    const body = '<p style="margin-bottom:10px">В заголовке не нашлось годов. Укажите, какой столбец какому году соответствует: пустое поле — столбец не берём.</p>' +
+      cand.head.map(function (v, i) {
+        return '<div style="display:flex;gap:10px;align-items:center;padding:5px 0">' +
+          '<span style="flex:1;font:500 12px/1.4 var(--mono)">' + h(String(v || ('колонка ' + (i + 1)))) + '</span>' +
+          '<input type="number" min="1990" max="2100" step="1" data-col="' + i + '" value="' +
+          (i === 0 ? '' : (yearFromName(v) || (guess && i === cand.head.length - 1 ? guess : ''))) + '" style="width:96px"></div>';
+      }).join('');
+    modal('Настроить годы', 'Файл разобран, но годы в заголовке не распознаны.',
+      body, '<button class="btn ghost" data-act="close">Отмена</button><button class="btn primary" data-act="import-years-ok">Продолжить</button>');
+    yearSetupCand = cand;
+  }
+  function importYearsOk() {
+    const cand = yearSetupCand;
+    yearSetupCand = null;
+    if (!cand) { closeOverlays(); return; }
+    const head = cand.head.slice();
+    $$('#modalBody input[data-col]').forEach(function (inp) {
+      const i = parseInt(inp.dataset.col, 10);
+      const y = parseInt(inp.value, 10);
+      head[i] = (isFinite(y) && y > 1900 && y < 2100) ? String(y) : '';
+    });
+    if (!E.yearColumns(head).length) { toast('Укажите хотя бы один год', 'bad'); return; }
+    cand.head = head;
+    closeOverlays();
+    beginPreview(cand);
+  }
+
+  /* --------------------------------------------- импорт: файлы и пакет */
+  function readFile(file, cb) {
+    const r = new FileReader();
+    r.onload = function () { cb(r.result, file.name); };
+    r.onerror = function () { toast('Не удалось прочитать «' + file.name + '»', 'bad'); };
+    r.readAsArrayBuffer(file);
+  }
+  function pickFiles(accept, cb) {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = accept; inp.multiple = true; inp.style.display = 'none';
+    document.body.appendChild(inp);
+    inp.addEventListener('change', function () {
+      const files = Array.prototype.slice.call(inp.files || []);
+      inp.remove();
+      if (files.length) cb(files);
+    });
+    inp.click();
+  }
+  // Универсальный разбор: CSV/XML сразу, книга .xlsx — через парсер lib.
+  function candidateOf(buf, name) {
+    const ext = String(name || '').toLowerCase().split('.').pop();
+    if (ext === 'xml') {
+      const text = L.decodeText(buf);
+      const res = L.parseXmlBytes(buf);
+      const year = res.year || 0;
+      if (year && yearIssue(year)) throw new Error('В файле год ' + year + ': допустимо ' + YEAR_MIN + '–' + YEAR_MAX);
+      const y = year || (active() ? active().years[Math.min(S.yearIdx, active().years.length - 1)].year : 0);
+      const head = ['Код', 'Показатель', String(y)];
+      const rows = Object.keys(res.data).map(k => [k, '', String(res.data[k])]);
+      return Promise.resolve({
+        head: head, rows: rows, meta: {}, kind: 'values', tag: 'импорт XML', scale: 1,
+        name: name, hash: hashOf(text), title: 'Импорт XML ФНС',
+        sub: 'Строк в файле: ' + res.count + ' · год ' + y + ' · данные изменятся только после подтверждения.'
+      });
+    }
+    if (ext === 'csv' || ext === 'txt') {
+      const text = L.decodeText(buf);
+      const t = E.readStatementCsv(text);
+      return Promise.resolve({
+        head: t.head, rows: t.rows, meta: {}, kind: 'values', tag: 'импорт CSV',
+        scale: scaleHint(text), name: name, hash: hashOf(text), title: 'Импорт CSV',
+        sub: 'Данные изменятся только после подтверждения.'
+      });
+    }
+    return L.parseXlsxBook(buf).then(function (book) {
+      if (!book.length) throw new Error('В книге нет ни одного листа');
+      const hint = bookText(book);
+      const scale = scaleHint(hint);
+      const tpl = L.parseTemplate(book);
+      if (tpl) {
+        return {
+          head: tpl.head, rows: tpl.rows, meta: {}, kind: 'values', tag: 'импорт Excel',
+          scale: scale, name: name, hash: hashOf(hint), sheet: tpl.sheet || '',
+          title: 'Импорт шаблона отчётности',
+          sub: (tpl.sheet ? 'Лист «' + tpl.sheet + '» · ' : '') + 'данные изменятся только после подтверждения.'
+        };
+      }
+      const rep = L.parseReport(book);
+      if (!Object.keys(rep.codes).some(L.knownCode)) throw new Error(xlsxHelp(book, rep));
+      const years = rep.years.slice();
+      const head = ['Код', 'Показатель'].concat(years.map(String));
+      // Формы №3 и №4 построчно не ведутся: капитал и потоки считаются из баланса
+      // и ОФР, поэтому их коды не выдаём за «незнакомые» и не предлагаем сопоставлять.
+      let formDrop = 0;
+      const rows = Object.keys(rep.codes).filter(function (code) {
+        if (E.LINE_BY_CODE[code]) return true;
+        if (/^[34]\d{3}$/.test(code)) { formDrop++; return false; }
+        return true;
+      }).map(function (code) {
+        const r = [code, ''];
+        years.forEach(y => r.push(rep.codes[code][y] === undefined ? '' : String(rep.codes[code][y])));
+        return r;
+      });
+      const sheetText = (rep.stats || []).filter(s => s.rows).map(s => s.name + ' — ' + s.rows).join(', ');
+      const zeroText = (rep.stats || []).filter(s => !s.rows && s.name).length;
+      return {
+        head: head, rows: rows, meta: rep.meta || {}, kind: 'report', tag: 'импорт отчётности',
+        scale: rep.meta.scale || scale, name: name, hash: hashOf(hint), title: 'Импорт отчётности',
+        sub: 'Формы ФНС' + (sheetText ? ' · ' + sheetText + ' строк' : '') +
+          (formDrop ? ' · строки форм №3/№4 (' + formDrop + ')' + ' ведутся расчётом, не построчно' : '') +
+          (zeroText ? ' · листов без строк отчётности: ' + zeroText : '') +
+          ' · компания выбирается в окне, запись — только после подтверждения.'
+      };
+    });
+  }
+  function startImport(cand) {
+    if (!cand) return;
+    if (!E.yearColumns(cand.head).length) return openYearSetup(cand);
+    beginPreview(cand);
+  }
+  function importOneFile(file) {
+    readFile(file, function (buf, name) {
+      candidateOf(buf, name).then(startImport).catch(function (e) {
+        toast('Ошибка импорта: ' + e.message, 'bad');
+      });
+    });
+  }
+  function importFiles(files) {
+    const list = Array.prototype.slice.call(files || []);
+    if (!list.length) return;
+    if (list.length > 1) return batchImport(list);
+    importOneFile(list[0]);
+  }
+  function batchImport(files) {
+    toast('Читаю файлов: ' + files.length, 'info');
+    Promise.all(files.map(function (f) {
+      return new Promise(function (res) {
+        readFile(f, function (buf, name) {
+          candidateOf(buf, name).then(c => res(c)).catch(e => res({ error: e.message, name: name }));
+        });
+      });
+    })).then(function (list) {
+      const good = list.filter(c => c && !c.error);
+      const bad = list.filter(c => c && c.error);
+      if (!good.length) return toast('Ни один файл не разобран: ' + (bad[0] ? bad[0].error : ''), 'bad');
+      batchItems = good;
+      renderBatch(bad);
+    });
+  }
+  function renderBatch(bad) {
+    const rows = (batchItems || []).map(function (cand, i) {
+      const p = pendingFor(cand, true);
+      let plan = null;
+      try { plan = planFor(p); } catch (e) { plan = null; }
+      return '<tr><td style="padding:6px 8px"><input type="checkbox" data-act="batch-toggle" data-i="' + i + '" checked></td>' +
+        '<td style="padding:6px 8px">' + h(cand.name) + '</td>' +
+        '<td style="padding:6px 8px">' + (p.isNew ? '<i>новая</i>' : h(p.company.name)) + '</td>' +
+        '<td style="padding:6px 8px;font:500 11.5px/1.5 var(--mono)">' + (plan ? plan.years.map(y => y.year).join(', ') : '—') + '</td>' +
+        '<td style="padding:6px 8px;text-align:right">' + (plan ? plan.changed.length : '—') + '</td>' +
+        '<td style="padding:6px 8px;text-align:right">' + (plan ? plan.overwritten : '—') + '</td>' +
+        '<td style="padding:6px 8px">' + (plan ? '' : 'годы не распознаны') + '</td></tr>';
+    }).join('');
+    const body = '<div style="max-height:50vh;overflow:auto"><table class="data" style="width:100%">' +
+      '<thead><tr><th></th><th>Файл</th><th>Компания</th><th>Годы</th><th>Изменится</th><th>Перезапишется</th><th></th></tr></thead>' +
+      '<tbody>' + rows + '</tbody></table></div>' +
+      (bad && bad.length ? '<div class="hint-box" style="margin-top:10px">Не разобраны: ' + bad.map(b => h(b.name + ' — ' + b.error)).join('; ') + '</div>' : '');
+    modal('Пакетный импорт', 'Файлов: ' + (batchItems || []).length + ' · одна копия перед записью', body,
+      '<button class="btn ghost" data-act="close">Отмена</button><button class="btn primary" data-act="batch-apply">Импортировать всё</button>');
+  }
+  function applyBatch() {
+    const items = batchItems || [];
+    batchItems = null;
+    const boxes = $$('#modalBody input[data-act="batch-toggle"]');
+    const chosen = items.filter(function (c, i) { return !boxes[i] || boxes[i].checked; });
+    closeOverlays();
+    if (!chosen.length) return;
+    backupBefore('пакетный импорт');
+    snapshot('пакетный импорт');
+    let files = 0, cells = 0;
+    chosen.forEach(function (cand) {
+      const p = pendingFor(cand, true);
+      let plan;
+      try { plan = planFor(p); } catch (e) { return; }
+      if (!plan.cells.length) return;
+      commitPlan(p.company, p, plan);
+      files++;
+      cells += plan.changed.length;
+    });
+    REV++; save(); render();
+    toast('Импортировано файлов: ' + files + ' · изменено значений: ' + cells, 'good', { label: 'Отменить', fn: undo });
+  }
+  function importCsv() { pickFiles('.csv,.txt', importFiles); }
+  function importXlsx() { pickFiles('.xlsx,.xlsm,.xls', importFiles); }
+  function importXml() { pickFiles('.xml', importFiles); }
+
   // «ОБЩЕСТВО С ОГРАНИЧЕННОЙ ОТВЕТСТВЕННОСТЬЮ "КЛЕРК. РУ"» → «Клерк. Ру»
   function cleanCompanyName(raw) {
     let s = String(raw || '').replace(/\s+/g, ' ').trim();
@@ -2412,68 +3868,23 @@
     if (/ИНДИВИДУАЛЬНЫЙ ПРЕДПРИНИМАТЕЛЬ|\bИП\b/.test(s)) return 'ИП';
     return 'ООО';
   }
-  // Отчётность ФНС: коды строк совпадают с кодами движка, поэтому раскладываем
-  // найденные значения в шаблон «Код | Показатель | годы» и переиспользуем applyStatement.
-  // Компания берётся по ИНН из шапки отчёта, а если её ещё нет — создаётся.
-  function importReport(rep) {
-    const years = (rep.years || []).slice();
-    if (!years.length) throw new Error('В файле не нашлись годы отчётности');
-    const head = ['Код', 'Показатель'].concat(years.map(String));
-    const rows = Object.keys(rep.codes).map(function (code) {
-      const row = [code, ''];
-      years.forEach(y => row.push(rep.codes[code][y] === undefined ? '' : String(rep.codes[code][y])));
-      return row;
-    });
-    const meta = rep.meta || {};
-    const title = cleanCompanyName(meta.name);
-    // Без ИНН компанию ищем по названию, чтобы повторная загрузка не создавала дубль.
-    const existing = meta.inn
-      ? S.companies.find(c => c.inn === meta.inn)
-      : S.companies.find(c => title && cleanCompanyName(c.name).toLowerCase() === title.toLowerCase());
-    snapshot('импорт отчётности');
-    let co = existing;
-    if (!co) {
-      co = {
-        id: uid(), name: title || ('Компания ' + (meta.inn || 'из отчёта')),
-        inn: meta.inn || '',
-        industry: 'manufact', region: '', form: formOfName(meta.name), tags: [], note: '',
-        years: [], created: new Date().toISOString().slice(0, 10), starred: false
-      };
-      S.companies.unshift(co);
-    }
-    S.activeId = co.id;
-    const n = applyStatement(head, rows, 'импорт отчётности', { skipSnapshot: true, silent: true });
-    const span = years.length > 1 ? years[0] + '–' + years[years.length - 1] : String(years[0]);
-    toast((existing ? 'Обновлена «' : 'Создана «') + co.name + '»: ' + n + ' значений за ' + span, 'good', { label: 'Отменить', fn: undo });
+  // Компания без единого введённого значения: её только что создали и в неё
+  // можно загрузить отчётность.
+  function isEmptyCompany(c) {
+    return (c.years || []).every(y => !Object.keys(y.data || {}).length && !Object.keys(y.extra || {}).length);
   }
-
   // Одна подпись и подсказка для обоих входов импорта .xlsx: пустое место и раздел «Отчётность».
   const XLSX_LABEL = 'Загрузить отчётность .xlsx';
   const XLSX_TIP = XLSX_LABEL + ': шаблон «Код | Показатель | годы» или формы ФНС — баланс и ОФР';
-  function importXlsx() {
-    pickFile('.xlsx,.xlsm,.xls', function (buf) {
-      L.parseXlsxBook(buf).then(function (book) {
-        if (!book.length) throw new Error('В книге нет ни одного листа');
-        // 1) Шаблон ФинСпектр «Код | Показатель | 2023 | 2024».
-        const tpl = L.parseTemplate(book);
-        if (tpl) {
-          if (!active()) throw new Error('Это шаблон «Код | Показатель | годы» — сначала создайте компанию, в которую переносить строки');
-          const n = applyStatement(tpl.head, tpl.rows, 'импорт Excel', { silent: true });
-          toast('Из листа «' + tpl.sheet + '» импортировано значений: ' + n, n ? 'good' : 'bad', { label: 'Отменить', fn: undo });
-          return;
-        }
-        // 2) Формы ФНС / ГИР БО: баланс и отчёт о финансовых результатах.
-        const rep = L.parseReport(book);
-        if (!Object.keys(rep.codes).some(L.knownCode)) throw new Error(xlsxHelp(book, rep));
-        importReport(rep);
-      }).catch(e => toast('Ошибка загрузки .xlsx: ' + e.message, 'bad'));
-    });
-  }
   // Подсказка, если файл не похож ни на шаблон, ни на формы отчётности: что нашлось.
   function xlsxHelp(book, rep) {
     const names = book.slice(0, 6).map(s => '«' + s.name + '»').join(', ');
     const years = rep.years.length ? ' Найдены годы: ' + rep.years.join(', ') + '.' : '';
-    return 'В файле нет ни шаблона «Код | Показатель | 2024 | 2025», ни форм баланса и ОФР. Листы: ' + names + '.' + years;
+    // Что именно прочитано на каждом листе: видно, где разбор остановился.
+    const stats = (rep.stats || []).filter(s => s && s.name && s.total !== undefined)
+      .map(s => '«' + s.name + '» — строк ' + s.total + ', кодов ' + s.rows).join('; ');
+    return 'В файле нет ни шаблона «Код | Показатель | 2024 | 2025», ни форм баланса и ОФР. Листы: ' + names + '.' + years +
+      (stats ? ' Разобрано: ' + stats + '.' : '');
   }
 
   function importJson() {
@@ -2481,61 +3892,95 @@
       let d = null;
       try { d = JSON.parse(L.decodeText(buf)); } catch (e) { throw new Error('Файл не является корректным JSON'); }
       if (!d || !Array.isArray(d.companies)) throw new Error('Это не проект ФинСпектр');
-      const companies = E.sanitizeCompanies(d.companies);
-      if (!companies.length) throw new Error('В файле нет ни одной компании с периодами отчётности');
+      const clean = E.sanitizeCompanies(d.companies);
+      if (!clean.length) throw new Error('В файле нет ни одной компании с периодами отчётности');
+      const pruned = pruneYears(clean);
+      const companies = pruned.companies;
+      if (!companies.length) throw new Error('В файле нет периодов в диапазоне ' + YEAR_MIN + '–' + YEAR_MAX);
       const dropped = d.companies.length - companies.length;
+      const oddCount = pruned.dropped.reduce(function (n, x) { return n + x.years.length; }, 0);
+      // sanitizeYears молча оставляет первый период из повторов — говорим, сколько их было.
+      const dupCount = (d.companies || []).reduce(function (n, c) {
+        return n + (c && Array.isArray(c.years) ? dupYears(c.years).length : 0);
+      }, 0);
+      const oddList = pruned.dropped.slice(0, 3).map(function (x) { return '«' + x.name + '» — ' + x.years.join(', '); }).join('; ');
+      backupBefore('загрузка проекта');
       snapshot('загрузка проекта');
       S.companies = companies;
       S.params = sanitizeParams(d.params);
       S.activeId = companies[0].id;
       S.yearIdx = companies[0].years.length - 1;
+      journalAdd({ co: '—', coId: '', act: 'загрузка проекта', note: 'компаний: ' + companies.length });
       REV++; save(); render();
-      toast('Проект загружен: ' + companies.length + ' компаний' + (dropped ? ' · пропущено записей без периодов: ' + dropped : ''), 'good', { label: 'Отменить', fn: undo });
+      toast('Проект загружен: ' + companies.length + ' компаний' +
+        (dropped ? ' · пропущено записей без периодов: ' + dropped : '') +
+        (oddCount ? ' · отброшено периодов вне ' + YEAR_MIN + '–' + YEAR_MAX + ': ' + oddCount + ' (' + oddList + ')' : '') +
+        (dupCount ? ' · повторяющихся лет в файле: ' + dupCount : ''),
+        oddCount ? 'info' : 'good', { label: 'Отменить', fn: undo });
     });
   }
+  // ИНН в имени файла: у компании без ИНН — понятная пометка вместо пустоты.
+  function innTag(c) { return c.inn || 'bez-inn'; }
   function exportJson(one) {
     const payload = one ? { version: 1, companies: [one], params: S.params } : { version: 1, exported: new Date().toISOString(), companies: S.companies, params: S.params };
-    L.download(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), one ? 'finspectr-' + one.inn + '.json' : 'finspectr-project.json');
+    L.download(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), one ? 'finspectr-' + innTag(one) + '.json' : 'finspectr-project.json');
     toast('Проект выгружен в JSON', 'good');
   }
   function exportStmtCsv() {
     const c = active(); if (!c) return;
-    L.download(new Blob(['\ufeff' + E.statementCsv(c)], { type: 'text/csv;charset=utf-8' }), 'finspectr-shablon-' + c.inn + '.csv');
+    L.download(new Blob(['\ufeff' + E.statementCsv(c)], { type: 'text/csv;charset=utf-8' }), 'finspectr-shablon-' + innTag(c) + '.csv');
     toast('Шаблон CSV выгружен — заполните и импортируйте обратно', 'good');
   }
   function exportCsv() {
-    const a = A(); if (!a) return;
-          L.download(new Blob([E.csvOf(a, S.params)], { type: 'text/csv;charset=utf-8' }), 'finspectr-koeffitsienty-' + a.company.inn + '.csv');
-    toast('Коэффициенты выгружены в CSV', 'good');
+    const src = reportSource(); if (!src) return;
+    const a = src.a;
+    // Пометка идёт первой строкой файла: её видно и в Excel, и в любом парсере.
+    // csvOf отдаёт файл с BOM: он должен остаться первым байтом, иначе Excel
+    // прочитает кириллицу как ANSI. Пометка встаёт сразу после BOM.
+    const note = src.scen ? [src.scen.csv] : [];
+    const table = E.csvOf(a, S.params).replace(/^\uFEFF/, '');
+    const body = '\ufeff' + note.concat([table]).join('\r\n');
+    L.download(new Blob([body], { type: 'text/csv;charset=utf-8' }),
+      'finspectr-koeffitsienty-' + innTag(a.company) + (src.scen ? src.scen.suffix : '') + '.csv');
+    toast('Коэффициенты выгружены в CSV' + (src.scen ? src.scen.tail : ''), 'good');
   }
   function exportBulk() {
     const ids = S.ui.selected;
     const list = S.companies.filter(c => ids.includes(c.id));
     if (!list.length) return;
-    const head = ['Наименование', 'ИНН', 'Отрасль', 'Год', 'Выручка', 'Чистая прибыль', 'Активы', 'СК', 'Ктл', 'Автономия', 'ROE %', 'Балл', 'Рейтинг'];
-    const rows = [head.join(';')];
+    // Сводка берёт тот же источник, что и отчёт.
+    const scen = scenarioInfo();
+    const notes = scen ? [scen.csv] : [];
+    const head = ['Наименование', 'ИНН', 'Отрасль', 'Год', 'Выручка', 'Чистая прибыль', 'Активы', 'СК', 'Ктл', 'Автономия', 'ROE %', 'Балл', 'Рейтинг', 'База весов, %', 'Диапазон балла', 'Класс рейтинга'];
+    const rows = notes.concat([head.join(';')]);
     list.forEach(function (c) {
-      const a = analysisFor(c, c.years.length - 1);
+      const a = scen && scen.byFact ? analysisByFact(c, c.years.length - 1) : analysisFor(c, c.years.length - 1);
       rows.push([c.name, c.inn, (E.IND_BY_ID[c.industry] || {}).name, a.last.year, Math.round(a.last.sales), Math.round(a.last.np), Math.round(a.last.A), Math.round(a.last.E),
-      fmt(a.byId.ctl.value, 2), fmt(a.byId.autonomy.value, 2), fmt(a.byId.roe.value, 1), a.ratingScore, a.rating.code].map(v => '"' + String(v).replace(/\s/g, ' ') + '"').join(';'));
+      fmt(a.byId.ctl.value, 2), fmt(a.byId.autonomy.value, 2), fmt(a.byId.roe.value, 1), a.ratingScore, a.rating.code,
+      Math.round(a.weightCoverage * 100), E.bandText(a.ratingBand), a.ratingProvisional ? 'предварительный' : 'итоговый'].map(v => '"' + String(v).replace(/\s/g, ' ') + '"').join(';'));
     });
-    L.download(new Blob(['\ufeff' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }), 'finspectr-svodka.csv');
-    toast('Сводка по ' + list.length + ' компаниям выгружена', 'good');
+    L.download(new Blob(['\ufeff' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }), 'finspectr-svodka' + (scen ? scen.suffix : '') + '.csv');
+    toast('Сводка по ' + list.length + ' компаниям выгружена' + (scen ? scen.tail : ''), 'good');
   }
   async function exportDocx() {
-    const a = A(); if (!a) return;
+    const src = reportSource(); if (!src) return;
+    const a = src.a;
     const dismiss = toast('Формируем документ Word…', 'info');
     try {
-      const blocks = buildReport(a, S.ui.report);
+      const blocks = buildReport(a, S.ui.report, src.scen);
       const blob = await L.buildDocx(blocks, { title: 'Финансовый анализ — ' + a.company.name, author: 'ФинСпектр' });
       dismiss();
-      L.download(blob, 'Финанализ_' + a.company.name.replace(/[^\wа-яА-ЯёЁ-]+/g, '_') + '_' + a.last.year + '.docx');
-      toast('Отчёт .docx готов (' + Math.round(blob.size / 1024) + ' КБ)', 'good');
+      // Прогнозный вариант помечен и в имени файла: по названию видно, что это
+      // сценарий, а не отчётность.
+      const mark = src.scen ? src.scen.suffix : '';
+      L.download(blob, 'Финанализ_' + a.company.name.replace(/[^\wа-яА-ЯёЁ-]+/g, '_') + '_' + a.last.year + mark + '.docx');
+      toast('Отчёт .docx готов (' + Math.round(blob.size / 1024) + ' КБ)' + (src.scen ? src.scen.tail : ''), 'good');
     } catch (e) { dismiss(); toast('Не удалось сформировать docx: ' + e.message, 'bad'); }
   }
 
   /* ============================================================ КОМАНДНАЯ ПАЛИТРА */
   function openCmdk() {
+    focusBack = document.activeElement;
     $('#cmdk').classList.add('show'); $('#scrim').classList.add('show');
     $('#cmdkInput').value = ''; S.cmdkSel = 0; renderCmdk('');
     setTimeout(() => $('#cmdkInput').focus(), 60);
@@ -2543,7 +3988,7 @@
   function renderCmdk(q) {
     q = q.trim().toLowerCase();
     const items = [];
-    S.companies.forEach(c => { if (!q || c.name.toLowerCase().includes(q) || c.inn.includes(q)) items.push({ k: 'Компания', t: c.name, s: 'ИНН ' + c.inn, fn: () => selectCompany(c.id) }); });
+    S.companies.forEach(c => { if (!q || c.name.toLowerCase().includes(q) || (c.inn || '').includes(q)) items.push({ k: 'Компания', t: c.name, s: c.inn ? 'ИНН ' + c.inn : 'ИНН не задан', fn: () => selectCompany(c.id) }); });
     VIEWS.forEach(v => { if (!q || v.name.toLowerCase().includes(q)) items.push({ k: 'Раздел', t: v.name, s: 'перейти', fn: () => setView(v.id) }); });
     if (q) E.RATIOS.forEach(r => { if (r.name.toLowerCase().includes(q) || r.short.toLowerCase().includes(q)) items.push({ k: 'Показатель', t: r.name, s: r.short, fn: () => { S.ui.ratioSearch = r.short; S.ui.ratioGroup = 'all'; S.ui.ratioStatus = 'all'; S.ui.ratioOpen = r.id; setView('ratios'); render(); } }); });
     const actions = [
@@ -2551,13 +3996,18 @@
       { t: 'Скачать отчёт .docx', s: 'Word', fn: exportDocx },
       { t: 'Экспорт коэффициентов CSV', s: 'CSV', fn: exportCsv },
       { t: 'Импорт XML ФНС', s: 'XML', fn: importXml },
+      { t: 'Импорт CSV', s: 'CSV', fn: importCsv },
+      { t: 'Журнал изменений', s: 'аудит', fn: openJournal },
+      { t: 'Корзина компаний', s: 'удалённые', fn: openTrash },
+      { t: 'Контрольная точка', s: 'копия с названием', fn: checkpointDialog },
       { t: 'Импорт отчётности .xlsx', s: 'Excel', fn: importXlsx },
       { t: 'Печать отчёта', s: 'PDF', fn: () => { setView('report'); setTimeout(() => window.print(), 350); } },
       { t: 'Сменить тему', s: 'T', fn: toggleTheme },
+      { t: 'Горячие клавиши', s: '?', a: 'шпаргалка сочетания клавиш', fn: openKeys },
       { t: 'Сбросить параметры анализа', s: '', fn: resetParams },
       { t: 'Загрузить демо-данные', s: '8 компаний', fn: resetDemo }
     ];
-    actions.forEach(x => { if (!q || x.t.toLowerCase().includes(q)) items.push({ k: 'Действие', t: x.t, s: x.s, fn: x.fn }); });
+    actions.forEach(x => { if (!q || x.t.toLowerCase().includes(q) || (x.a && x.a.indexOf(q) >= 0)) items.push({ k: 'Действие', t: x.t, s: x.s, fn: x.fn }); });
     S.cmdkItems = items.slice(0, 40);
     if (S.cmdkSel >= S.cmdkItems.length) S.cmdkSel = 0;
     let lastK = '';
@@ -2599,6 +4049,7 @@
     toast('Случайный стресс-сценарий применён', 'info', { label: 'Сбросить', fn: () => { S.params.scenario = scDefaults(); save(); render(); } });
   }
   function resetDemo() {
+    backupBefore('загрузка демо-данных');
     snapshot('перезагрузка демо-данных');
     S.companies = E.seedCompanies(); S.activeId = S.companies[0].id; S.yearIdx = S.companies[0].years.length - 1;
     S.ui.selected = []; REV++; save(); render();
@@ -2611,12 +4062,43 @@
       const t = ev.target.closest('[data-act]');
       if (!t) {
         if (ev.target.id === 'scrim') closeOverlays();
+        else if (!$('#histPop').hidden) histClose(false);
+        else if (!$('#reportFabMenu').hidden) setReportMenu(false);
         return;
       }
       const act = t.dataset.act, id = t.dataset.id;
       if (act === 'check-co') { ev.stopPropagation(); return; }
+      if (act !== 'report-fab') setReportMenu(false);   // любое действие меню закрывает
       switch (act) {
         case 'view': setView(t.dataset.view); break;
+        case 'report-fab': {
+          const open = $('#reportFabMenu').hidden;
+          setReportMenu(open);
+          if (open) { const first = $('#reportFabMenu button'); if (first) setTimeout(() => first.focus(), 40); }
+          break;
+        }
+        case 'hist': histToggle(t); break;
+        case 'report-top': scrollWorkTo($('#paper')); break;
+        case 'toc-open': scrollWorkTo($('#paper .p-toc')); break;
+        case 'toc-go': { const el = document.getElementById(t.dataset.id); if (el) scrollWorkTo(el); break; }
+        case 'hist-step': histJump(t.dataset.kind, +t.dataset.n); break;
+        case 'open-backup': openBackup(t.dataset.at); break;
+        case 'restore-backup-all': restoreBackup(t.dataset.at); break;
+        case 'restore-backup-co': restoreBackupCompany(t.dataset.at, t.dataset.id); break;
+        case 'open-journal': openJournal(); break;
+        case 'journal-csv': journalCsv(); break;
+        case 'journal-clear': journal = []; journalSave(); closeOverlays(); toast('Журнал очищен', 'info'); break;
+        case 'open-trash': openTrash(); break;
+        case 'trash-restore': trashRestore(parseInt(t.dataset.i, 10), parseInt(t.dataset.j, 10)); break;
+        case 'trash-drop': trashDrop(parseInt(t.dataset.i, 10), parseInt(t.dataset.j, 10)); break;
+        case 'trash-clear': S.trash = []; save(); closeOverlays(); render(); toast('Корзина очищена', 'info'); break;
+        case 'checkpoint': checkpointDialog(); break;
+        case 'checkpoint-ok': checkpointSave(); break;
+        case 'import-years-ok': importYearsOk(); break;
+        case 'batch-apply': applyBatch(); break;
+        case 'import-map-reset':
+          importMap = { codes: {} }; mapWrite(); pendingImport.rows = applyCodeMap(pendingImport.rawRows); paintImportModal(); break;
+        case 'apply-import': applyPendingImport(); break;
         case 'select-co': selectCompany(id); break;
         case 'star': {
           ev.stopPropagation();
@@ -2627,9 +4109,17 @@
         case 'drawer': ev.stopPropagation(); openDrawer(id || S.activeId); break;
         case 'drawer-save': {
           const c = S.companies.find(x => x.id === id);
+          // Мягкая блокировка: неверный ИНН не пишется, окно остаётся открытым с подсказкой.
+          const innMsg = innIssue($('#dInn').value);
+          if (innMsg) { setFieldIssue($('#dInn'), innMsg); $('#dInn').focus(); break; }
           snapshot('правка карточки');
-          c.name = $('#dName').value.trim() || c.name; c.inn = $('#dInn').value.trim() || c.inn;
+          // Пустое поле допустимо: компания снова «без ИНН», и импорт сможет
+          // подставить номер из файла.
+          c.name = $('#dName').value.trim() || c.name; c.inn = $('#dInn').value.trim();
           c.form = $('#dForm').value; c.industry = $('#dIndustry').value; c.region = $('#dRegion').value.trim();
+          c.kpp = ($('#dKpp').value || '').replace(/\D/g, ''); c.ogrn = ($('#dOgrn').value || '').replace(/\D/g, '');
+          c.okpo = ($('#dOkpo').value || '').replace(/\D/g, ''); c.okved = ($('#dOkved').value || '').trim();
+          c.address = ($('#dAddress').value || '').trim();
           c.tags = $('#dTags').value.split(',').map(s => s.trim()).filter(Boolean); c.note = $('#dNote').value;
           REV++; save(); closeOverlays(); render(); toast('Карточка обновлена', 'good', { label: 'Отменить', fn: undo }); break;
         }
@@ -2640,11 +4130,26 @@
           toast('Создана копия «' + c.name + '»', 'good', { label: 'Отменить', fn: undo }); break;
         }
         case 'del-co': deleteCompanies([id]); break;
+        case 'drop-odd-years': {
+          const c = S.companies.find(x => x.id === id); if (!c) break;
+          const keep = c.years.filter(y => !yearIssue(y.year));
+          const gone = c.years.length - keep.length;
+          if (!keep.length) return toast('Нельзя удалить все периоды компании', 'bad');
+          backupBefore('удаление периодов');
+          snapshot('удаление периодов вне ' + YEAR_MIN + '–' + YEAR_MAX);
+          journalAdd({ act: 'удаление', note: 'периоды вне ' + YEAR_MIN + '–' + YEAR_MAX + ': ' + c.years.filter(y => yearIssue(y.year)).map(y => y.year).join(', ') });
+          c.years = keep;
+          S.yearIdx = Math.min(S.yearIdx, c.years.length - 1);
+          REV++; save(); closeOverlays(); render();
+          toast('Убрано периодов: ' + gone, 'good', { label: 'Отменить', fn: undo });
+          break;
+        }
         case 'export-one': exportJson(S.companies.find(x => x.id === id)); break;
+        case 'keys': openKeys(); break;
         case 'new-co': newCompanyDialog(); break;
         case 'create-co': createCompany(); break;
         case 'close': closeOverlays(); break;
-        case 'year': S.yearIdx = parseInt(t.dataset.idx, 10); save(); render(); break;
+        case 'year': S.yearIdx = parseInt(t.dataset.idx, 10); save(); renderYear(); break;
         case 'filter': S.ui.filter = t.dataset.filter; renderSidebar(); break;
         case 'clear-filters': S.ui.search = ''; S.ui.filter = 'all'; S.ui.industry = 'all'; renderSidebar(); break;
         case 'apply-view': {
@@ -2687,31 +4192,65 @@
           toast('Управленческая записка сохранена', 'good'); break;
         }
         case 'add-year': {
-          const c = active(); snapshot('добавление года');
-          const lastY = c.years[c.years.length - 1];
+          const c = active(); const lastY = c.years[c.years.length - 1];
+          const nextY = lastY.year + 1;
+          // Тот же диапазон и та же уникальность, что у полей формы: год не входит в отчёт молча.
+          if (yearIssue(nextY)) return toast('Год ' + nextY + ': допустимо ' + YEAR_MIN + '–' + YEAR_MAX, 'bad');
+          if (c.years.some(y => y.year === nextY)) return toast('Год ' + nextY + ' у компании уже есть', 'bad');
+          snapshot('добавление года');
           c.years.push({ year: lastY.year + 1, data: clone(lastY.data), extra: clone(lastY.extra || {}) });
-          S.yearIdx = c.years.length - 1; REV++; save(); render(); toast('Добавлен ' + (lastY.year + 1) + ' год (копия предыдущего)', 'good', { label: 'Отменить', fn: undo }); break;
+          S.yearIdx = c.years.length - 1; REV++; save(); renderYear(); toast('Добавлен ' + (lastY.year + 1) + ' год (копия предыдущего)', 'good', { label: 'Отменить', fn: undo }); break;
         }
         case 'copy-year': {
           const c = active(); const i = Math.min(S.yearIdx, c.years.length - 1);
           snapshot('копирование года');
           c.years.splice(i + 1, 0, { year: c.years[i].year + 1, data: clone(c.years[i].data), extra: clone(c.years[i].extra || {}) });
           c.years.forEach((y, k) => { if (k > i) y.year = c.years[i].year + (k - i); });
-          S.yearIdx = i + 1; REV++; save(); render(); toast('Год скопирован', 'good', { label: 'Отменить', fn: undo }); break;
+          S.yearIdx = i + 1; REV++; save(); renderYear(); toast('Год скопирован', 'good', { label: 'Отменить', fn: undo }); break;
+        }
+        case 'fill-prev': {
+          // Следующий год обычно повторяет предыдущий, поэтому переносим только
+          // пустые строки — заполненное вручную не перетираем.
+          const c = active(); const i = Math.min(S.yearIdx, c.years.length - 1);
+          if (i < 1) return toast('У первого года компании нет предыдущего — заполнять нечем', 'info');
+          const src = c.years[i - 1], dst = c.years[i];
+          // Один проход на оба набора строк: строки формы и доп. показатели.
+          const plan = [];
+          const take = function (field, from, to) {
+            Object.keys(from || {}).forEach(function (key) {
+              const cur = (to || {})[key];
+              if (cur === undefined || cur === null || cur === '') plan.push({ field: field, key: key, val: from[key] });
+            });
+          };
+          take('code', src.data, dst.data);
+          take('extra', src.extra, dst.extra);
+          if (!plan.length) return toast('В ' + dst.year + ' заполнено всё, что есть в ' + src.year, 'info');
+          snapshot('дозаполнение из ' + src.year);
+          plan.forEach(function (p) { setCell(dst, p.field, p.key, p.val); });
+          lastEditedCell = '';
+          REV++; save(); renderMain();
+          toast('Из ' + src.year + ' перенесено ' + plan.length + ' ' + plural(plan.length, ['значение', 'значения', 'значений']) + ' · заполненные строки не менялись', 'good', { label: 'Отменить', fn: undo });
+          break;
         }
         case 'del-year': {
           const c = active(); if (c.years.length < 2) return;
+          backupBefore('удаление года');
           snapshot('удаление года'); const y = c.years.splice(Math.min(S.yearIdx, c.years.length - 1), 1)[0];
-          S.yearIdx = c.years.length - 1; REV++; save(); render(); toast('Удалён ' + y.year + ' год', 'bad', { label: 'Отменить', fn: undo }); break;
+          journalAdd({ act: 'удаление', note: 'период ' + y.year });
+          S.yearIdx = c.years.length - 1; REV++; save(); renderYear(); toast('Удалён ' + y.year + ' год', 'bad', { label: 'Отменить', fn: undo }); break;
         }
         case 'clear-year': {
-          const c = active(); snapshot('очистка года');
+          const c = active();
+          backupBefore('очистка года'); snapshot('очистка года');
+          const cy = c.years[Math.min(S.yearIdx, c.years.length - 1)];
           c.years[Math.min(S.yearIdx, c.years.length - 1)].data = {}; REV++; save(); render();
+          journalAdd({ act: 'очистка', note: 'период ' + cy.year });
           toast('Отчётность года очищена', 'bad', { label: 'Отменить', fn: undo }); break;
         }
         case 'autobalance': {
           const c = active(); snapshot('выравнивание баланса');
           c.years.forEach(y => E.balancePlug(y.data)); REV++; save(); render();
+          journalAdd({ act: 'выравнивание', note: 'баланс через строку 1370' });
           toast('Баланс уравнен через нераспределённую прибыль (стр. 1370)', 'good', { label: 'Отменить', fn: undo }); break;
         }
         case 'import-xml': importXml(); break;
@@ -2720,7 +4259,7 @@
         case 'import-json': importJson(); break;
         case 'sample-xml': {
           const c = active(); const y = c.years[Math.min(S.yearIdx, c.years.length - 1)];
-          L.download(new Blob([L.sampleXml(c, y)], { type: 'application/xml' }), 'obrazec-FNS-' + c.inn + '-' + y.year + '.xml');
+          L.download(new Blob([L.sampleXml(c, y)], { type: 'application/xml' }), 'obrazec-FNS-' + innTag(c) + '-' + y.year + '.xml');
           toast('Образец XML выгружен — его можно импортировать обратно', 'good'); break;
         }
         case 'export-stmt-csv': exportStmtCsv(); break;
@@ -2757,7 +4296,12 @@
           if (i >= 0) S.ui.riskSel.splice(i, 1); else if (S.ui.riskSel.length < 6) S.ui.riskSel.push(id);
           renderMain(); break;
         }
-        case 'report-opt': S.ui.report[t.dataset.o] = !S.ui.report[t.dataset.o]; renderMain(); break;
+        case 'report-opt':
+          S.ui.report[t.dataset.o] = !S.ui.report[t.dataset.o];
+          renderMain();
+          // Источник выгрузки показывается и у списка компаний — обновляем подпись.
+          if (t.dataset.o === 'fact') renderSidebar();
+          break;
         case 'units': S.params.units = t.dataset.u; save(); render(); break;
         case 'dec': S.params.decimals = Math.max(0, Math.min(4, S.params.decimals + parseInt(t.dataset.d, 10))); save(); render(); break;
         case 'density': S.params.density = t.dataset.d; save(); render(); break;
@@ -2782,11 +4326,18 @@
           asSave(); renderMain(); break;
         }
         case 'as-connect': asConnect(true); break;
+        case 'bulk-compare': {
+          const pair = S.ui.selected.map(id => S.companies.find(c => c.id === id)).filter(Boolean);
+          if (pair.length !== 2) { toast('Для сравнения выберите ровно две компании', 'warn'); break; }
+          const aa = pair.map(c => analysisFor(c, c.years.length - 1));
+          asExplain(asCompareAsk(aa[0], aa[1]));
+          break;
+        }
         case 'as-send': asSend(); break;
         case 'as-ask': asSend(t.dataset.q); break;
         case 'as-clear': AS.messages = []; asSave(); renderMain(); toast('Переписка очищена', 'info'); break;
-        case 'toggle-sidebar': $('#sidebar').classList.toggle('show'); break;
-        case 'toggle-params': $('#params').classList.toggle('show'); break;
+        case 'toggle-sidebar': $('#sidebar').classList.toggle('show'); syncPanelState(); break;
+        case 'toggle-params': $('#params').classList.toggle('show'); syncPanelState(); break;
       }
     });
 
@@ -2804,7 +4355,7 @@
       if (el.id === 'sideIndustry') { S.ui.industry = el.value; renderSidebar(); return; }
       if (el.dataset.param === 'fedorovaScale') { S.params.fedorovaScale = el.value === 'percent' ? 'percent' : 'shares'; REV++; save(); render(); return; }
       if (el.dataset.param === 'industry') { const c = active(); if (c) { c.industry = el.value; REV++; save(); render(); } return; }
-      if (el.dataset.param === 'yearIdx') { S.yearIdx = parseInt(el.value, 10); save(); render(); return; }
+      if (el.dataset.param === 'yearIdx') { S.yearIdx = parseInt(el.value, 10); save(); renderYear(); return; }
       if (el.dataset.param === 'ratioSort') { S.ui.ratioSort = el.value; renderMain(); return; }
       if (el.dataset.param === 'dashRatio') { S.ui.dashRatio = el.value; renderMain(); return; }
       if (el.dataset.param === 'mgForecastMetric') { S.ui.mgmtForecast = el.value; renderMain(); return; }
@@ -2814,7 +4365,35 @@
         S.params.scenario[key] = parseFloat(el.value);
         REV++; save(); renderMain(); return;
       }
-      if (el.classList.contains('cell')) { REV++; save(); renderSidebar(); renderNav(); }
+      if (el.classList.contains('cell')) {
+        commitCell(el);
+        // Правка закончена по уходу из поля: следующая — даже в той же ячейке —
+        // отдельный шаг истории, как у любого другого поля.
+        lastEditedCell = '';
+        REV++; save(); renderSidebar(); renderNav();
+      }
+    });
+
+    // Вставка таблицы из Excel в формы отчётности — до обычного input.
+    document.addEventListener('paste', pasteCells);
+
+    // Якорь выделения: обычный клик начинает новый прямоугольник, Shift+клик
+    // растягивает его от прежнего и переносит туда курсор.
+    document.addEventListener('mousedown', function (ev) {
+      const el = ev.target.closest('.cell');
+      const pos = el && gridPos(el);
+      if (!pos) return;
+      if (ev.shiftKey && gridAnchor) { gridPaint(gridAnchor, pos); el.focus(); return; }
+      gridAnchor = pos; gridClear();
+    });
+
+    // Строка под курсором — без ссылки на DOM: после смены года таблица
+    // перерисована, и ячейку надо найти заново по коду строки.
+    document.addEventListener('focusin', function (ev) {
+      const el = ev.target;
+      if (!el.classList || !el.classList.contains('cell')) return;
+      gridMemory.field = el.dataset.code ? 'code' : 'extra';
+      gridMemory.key = el.dataset.code || el.dataset.extra;
     });
 
     document.addEventListener('input', function (ev) {
@@ -2836,23 +4415,19 @@
       if (el.id === 'cmdkInput') { S.cmdkSel = 0; renderCmdk(el.value); return; }
       if (el.classList.contains('cell')) {
         const c = active(); if (!c) return;
-        // Один snapshot на всю правку ячейки; другая ячейка или отмена/повтор — новый шаг истории.
+        // Правило числа общее со вставкой: не число — поле не трогаем.
+        const val = cellNumber(el.value);
+        if (val === undefined) return;
+        // Один snapshot на всю правку ячейки; другая ячейка или отмена — новый шаг.
         const cellKey = el.dataset.yi + ':' + (el.dataset.code || el.dataset.extra);
         if (cellKey !== lastEditedCell) { snapshot('правка отчётности'); lastEditedCell = cellKey; }
-        const raw = el.value.replace(/\s/g, '').replace(',', '.');
-        const yi = parseInt(el.dataset.yi, 10);
-        // Пустое поле удаляет строку: ноль и «не заполнено» — разные состояния.
-        if (raw === '' || raw === '-') {
-          if (el.dataset.code) delete c.years[yi].data[el.dataset.code];
-          else if (el.dataset.extra && c.years[yi].extra) delete c.years[yi].extra[el.dataset.extra];
-          updateTotals();
-          return;
-        }
-        const val = parseFloat(raw);
-        if (!isFinite(val)) return;
-        if (el.dataset.code) c.years[yi].data[el.dataset.code] = val;
-        else if (el.dataset.extra) { c.years[yi].extra = c.years[yi].extra || {}; c.years[yi].extra[el.dataset.extra] = val; }
+        setCell(c.years[parseInt(el.dataset.yi, 10)], el.dataset.code ? 'code' : 'extra',
+          el.dataset.code || el.dataset.extra, val);
+        el.classList.toggle('blank', val === null);   // как в commitCell и заполнении
         updateTotals();
+        // Ввод числа сразу отмечает снимок изменённым: индикатор говорит правду,
+        // а уход со страницы дописывает именно эти цифры, не дожидаясь ухода из поля.
+        save();
         return;
       }
       if (el.dataset.norm) {
@@ -2898,7 +4473,9 @@
       if (!el) return;
       const d = L.TIPS[parseInt(el.dataset.tip, 10)];
       if (!d) return;
-      tt.innerHTML = '<div class="tt-t">' + h(d.t) + '</div>' + d.rows.map(r => '<div class="tt-r"><span>' + (r[2] ? '<i style="background:' + r[2] + '"></i>' : '') + h(r[0]) + '</span><b>' + h(r[1]) + '</b></div>').join('');
+      // Цвет серии — тоже через esc: сегодня это внутренние палитры, но единая
+      // точка вывода подсказки не должна зависеть от того, что в r[2] окажется завтра.
+      tt.innerHTML = '<div class="tt-t">' + h(d.t) + '</div>' + d.rows.map(r => '<div class="tt-r"><span>' + (r[2] ? '<i style="background:' + h(r[2]) + '"></i>' : '') + h(r[0]) + '</span><b>' + h(r[1]) + '</b></div>').join('');
       tt.classList.add('show');
     });
     document.addEventListener('mousemove', function (ev) {
@@ -2938,14 +4515,94 @@
     });
     document.addEventListener('dragend', function () { S.dragId = null; $$('.co-card').forEach(c => c.classList.remove('dragging', 'drop-target')); });
 
-    // клавиатура
+    // Подсказки у полей считаются на вводе, чтобы ошибка была видна до «Сохранить».
+    document.addEventListener('input', function (ev) {
+      const el = ev.target;
+      if (el.id === 'dInn' || el.id === 'nInn') setFieldIssue(el, innIssue(el.value));
+      else if (el.id === 'nYear' || el.id === 'nCount') planYearIssue();
+    });
+
+    // Клавиатура. Список для шпаргалки «?» — константа KEYS рядом с openKeys().
+    // Выбор единиц, года и соответствий кода в окне импорта — пересборка плана.
+    document.addEventListener('change', function (ev) {
+      const t = ev.target.closest ? ev.target.closest('[data-act]') : null;
+      if (!t) return;
+      const act = t.dataset.act;
+      if (act === 'import-scale') {
+        if (!pendingImport) return;
+        pendingImport.scale = parseInt(t.value, 10) || 1;
+        paintImportModal();
+      } else if (act === 'import-year') {
+        if (!pendingImport) return;
+        const all = planFor(pendingImport).years.map(y => y.year);
+        const on = $$('#modalBody input[data-act="import-year"]').filter(b => b.checked).map(b => parseInt(b.dataset.year, 10));
+        pendingImport.years = on.length === all.length ? null : on;
+        paintImportModal();
+      } else if (act === 'import-use-active') {
+        if (!pendingImport) return;
+        pickTarget(pendingImport, 'active');
+        paintImportModal();
+      } else if (act === 'import-target') {
+        if (!pendingImport) return;
+        pickTarget(pendingImport, t.value);
+        paintImportModal();
+      } else if (act === 'import-map') {
+        if (!pendingImport) return;
+        if (t.value) importMap.codes[t.dataset.code] = t.value; else delete importMap.codes[t.dataset.code];
+        mapWrite();
+        pendingImport.rows = applyCodeMap(pendingImport.rawRows);
+        paintImportModal();
+      }
+    });
+    // Вставка таблицы из Excel/CSV прямо на страницу и перетаскивание файлов.
+    document.addEventListener('paste', function (ev) {
+      const el = ev.target;
+      if (!el || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable) return;
+      const text = ev.clipboardData && ev.clipboardData.getData('text/plain');
+      if (!text || text.indexOf('\n') < 0) return;
+      let parsed = null;
+      try { parsed = E.readStatementCsv(text); } catch (e) { return; }
+      if (!E.yearColumns(parsed.head).length || !active()) return;
+      ev.preventDefault();
+      beginPreview({
+        head: parsed.head, rows: parsed.rows, meta: {}, kind: 'values', tag: 'вставка из буфера',
+        scale: 1, name: 'из буфера обмена', hash: hashOf(text), title: 'Вставка из буфера',
+        sub: 'Таблица распознана · данные изменятся только после подтверждения.'
+      });
+    });
+    const dropZone = $('#workRoot');
+    if (dropZone) {
+      dropZone.addEventListener('dragover', function (ev) {
+        if (ev.dataTransfer && Array.prototype.indexOf.call(ev.dataTransfer.types || [], 'Files') >= 0) {
+          ev.preventDefault();
+          dropZone.classList.add('dropping');
+        }
+      });
+      dropZone.addEventListener('dragleave', function () { dropZone.classList.remove('dropping'); });
+      dropZone.addEventListener('drop', function (ev) {
+        if (!ev.dataTransfer || !ev.dataTransfer.files || !ev.dataTransfer.files.length) return;
+        ev.preventDefault();
+        dropZone.classList.remove('dropping');
+        importFiles(ev.dataTransfer.files);
+      });
+    }
     document.addEventListener('keydown', function (ev) {
       const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
       // Ctrl+Z в поле ввода — нативная отмена текста; ячейки отчётности (.cell) остаются за глобальной историей.
-      const nativeUndoField = inField && !document.activeElement.classList.contains('cell');
+      const nativeField = nativeUndoField();
       if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); openCmdk(); return; }
-      if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'z') { if (nativeUndoField) return; ev.preventDefault(); ev.shiftKey ? redo() : undo(); return; }
-      if (ev.key === 'Escape') { closeOverlays(); return; }
+      if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'z') { if (nativeField) return; ev.preventDefault(); ev.shiftKey ? redo() : undo(); return; }
+      if (ev.key === 'Escape') {
+        if (histClose(true)) return;
+        if (!$('#reportFabMenu').hidden) { setReportMenu(false); const f = $('#reportFab'); if (f) f.focus(); return; }
+        if (gridAnchor && ev.target.classList && ev.target.classList.contains('cell')) {
+          ev.preventDefault(); ev.stopPropagation();
+          gridAnchor = null; gridClear();
+          return;
+        }
+        closeOverlays(); return;
+      }
+      if (ev.key === 'Tab' && trapTab(ev)) return;
       if ($('#cmdk').classList.contains('show')) {
         if (ev.key === 'ArrowDown') { ev.preventDefault(); S.cmdkSel = Math.min(S.cmdkItems.length - 1, S.cmdkSel + 1); renderCmdk($('#cmdkInput').value); }
         if (ev.key === 'ArrowUp') { ev.preventDefault(); S.cmdkSel = Math.max(0, S.cmdkSel - 1); renderCmdk($('#cmdkInput').value); }
@@ -2953,11 +4610,23 @@
         return;
       }
       if (ev.target.id === 'asInput' && ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); asSend(); return; }
+      if (inField && gridKey(ev)) return;
       if (inField) return;
+      if (ev.key === '?') { ev.preventDefault(); openKeys(); return; }
       if (ev.key === '/') { ev.preventDefault(); $('#sideSearch').focus(); }
       if (ev.key.toLowerCase() === 'n') newCompanyDialog();
       if (ev.key.toLowerCase() === 't') toggleTheme();
       if (/^[1-6]$/.test(ev.key)) setView(VIEWS[parseInt(ev.key, 10) - 1].id);
+    });
+
+    // Пункты меню «Правка» шлют событие: клик по меню ведёт себя как Ctrl+Z.
+    document.addEventListener('app-undo', function () {
+      if (nativeUndoField()) { try { document.execCommand('undo'); } catch (e) {} return; }
+      undo();
+    });
+    document.addEventListener('app-redo', function () {
+      if (nativeUndoField()) { try { document.execCommand('redo'); } catch (e) {} return; }
+      redo();
     });
 
     // Полная перерисовка на каждый resize рвёт ввод в таблице и отчёт — перерисовываем только при смене раскладки.
@@ -2969,6 +4638,11 @@
       layoutClass = cls;
       render();
     }, 220));
+    // Прокрутка таблиц не всплывает, но перехват на скроллере до неё доходит.
+    // Один слушатель на скроллер: он же обновляет подсказку таблиц и кнопку возврата.
+    $('#workRoot').addEventListener('scroll', function () { syncTableHints(); syncReportFab(); }, { capture: true, passive: true });
+    window.addEventListener('resize', function () { syncReportFab(); syncPanelState(); });
+    syncPanelState();
     window.addEventListener('hashchange', function () {
       const v = location.hash.replace('#/', '');
       if (VIEWS.some(x => x.id === v) && v !== S.view) setView(v);
@@ -2977,6 +4651,247 @@
 
   function debounce(fn, ms) { let t; return function () { clearTimeout(t); t = setTimeout(fn, ms); }; }
 
+  // Одна запись значения в год: строка формы (code) или доп. показатель (extra).
+  // null — «не заполнено»: ключ удаляется, а не пишется нулём.
+  function setCell(year, field, key, val) {
+    let bag = year.data;
+    if (field === 'extra') bag = year.extra = year.extra || {};
+    const before = bag[key];
+    if (val === null) delete bag[key]; else bag[key] = val;
+    if (before !== val) {
+      journalAdd({ act: 'правка', note: year.year + ' · ' + key + ': ' +
+        (before == null || before === '' ? '—' : before) + ' → ' + (val == null ? '—' : val) });
+    }
+  }
+
+  // Число из ячейки — одно правило для ручного ввода и вставки: пробелы убираем,
+  // запятая — десятичный разделитель. null — «не заполнено», undefined — не число.
+  function cellNumber(raw) {
+    const s = String(raw).replace(/\s/g, '').replace(',', '.');
+    if (s === '' || s === '-') return null;
+    const n = Number(s);
+    return isFinite(n) ? n : undefined;
+  }
+  // Разбор выражения живёт в src/cellmath.js (window.FinCellMath): он не зависит
+  // от DOM и покрыт юнит-тестами. Здесь — только запись результата в год.
+  // Выражение считается при уходе из поля: в ячейке остаётся результат,
+  // в истории — один шаг, как у обычной правки.
+  function commitCell(el) {
+    const c = active(); if (!c) return;
+    if (cellNumber(el.value) !== undefined) return;   // число уже записано на вводе
+    const yi = parseInt(el.dataset.yi, 10), code = el.dataset.code, extra = el.dataset.extra;
+    const cur = code ? c.years[yi].data[code] : (c.years[yi].extra || {})[extra];
+    const val = CM.expression(el.value, cur === undefined || cur === null ? null : cur);
+    if (val === undefined) {
+      // Молча отбрасывать ввод нельзя: в поле оставался текст, которого нет в
+      // данных, и он исчезал при первой перерисовке формы. Возвращаем прежнее
+      // значение и говорим, что именно не разобрали.
+      const raw = el.value.trim();
+      const wasEmpty = cur === undefined || cur === null;
+      el.value = wasEmpty ? '' : cur;
+      el.classList.toggle('blank', wasEmpty);
+      // Пустого raw здесь не бывает: '' и '-' отсекает проверка числа выше.
+      toast('Не понял «' + (raw.length > 28 ? raw.slice(0, 28) + '…' : raw) +
+        '»: в ячейке прежнее значение. Можно число или выражение — 1200+300, *1,2', 'warn');
+      return;
+    }
+    const key = yi + ':' + (code || extra);
+    if (key !== lastEditedCell) { snapshot('правка отчётности'); lastEditedCell = key; }
+    setCell(c.years[yi], code ? 'code' : 'extra', code || extra, val);
+    el.value = val;
+    el.classList.remove('blank');
+    updateTotals();
+  }
+  // Вставка диапазона из Excel: строки разделены переводом строки, столбцы —
+  // табуляцией. Значения раскладываются от активной ячейки, история — один шаг
+  // на всю вставку. Одиночное значение не перехватываем: его разберёт обычный
+  // ввод ячейки тем же правилом чисел.
+  function pasteCells(ev) {
+    const el = ev.target;
+    if (!el.classList || !el.classList.contains('cell')) return;
+    const buf = ev.clipboardData || window.clipboardData;
+    const text = buf && buf.getData ? buf.getData('text') : '';
+    if (!/[\t\n\r]/.test(text)) return;
+    const c = active(); if (!c) return;
+    const table = el.closest('table');
+    const key = el.dataset.code ? 'code' : el.dataset.extra ? 'extra' : '';
+    if (!table || !key) return;
+    // Раскладка по видимым строкам: у итоговых строк и заголовков разделов полей
+    // нет, их значения пропускаем — иначе блок ниже съезжал.
+    const trs = Array.from(table.querySelectorAll('tr'));
+    const inputsOf = tr => Array.from(tr.querySelectorAll('.cell[data-' + key + ']'));
+    const start = el.closest('tr');
+    const row0 = trs.indexOf(start), col0 = inputsOf(start).indexOf(el);
+    if (row0 < 0 || col0 < 0) return;
+    // Excel всегда добавляет перевод строки в конце буфера — это не значение.
+    const lines = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
+    const plan = [];
+    let skipped = 0;
+    lines.forEach(function (line, r) {
+      const tds = trs[row0 + r] ? inputsOf(trs[row0 + r]) : [];
+      line.split('\t').forEach(function (raw, col) {
+        const input = tds[col0 + col];
+        const val = cellNumber(raw);
+        if (!input || val === undefined) { skipped++; return; }
+        plan.push({ input: input, val: val });
+      });
+    });
+    // Это всё равно табличный блок: в одну ячейку сырой текст не вставляем.
+    ev.preventDefault();
+    if (!plan.length) { toast('В буфере нет чисел для вставки', 'info'); return; }
+    snapshot('вставка из Excel');
+    let filled = 0, cleared = 0;
+    plan.forEach(function (p) {
+      setCell(c.years[parseInt(p.input.dataset.yi, 10)], p.input.dataset.code ? 'code' : 'extra',
+        p.input.dataset.code || p.input.dataset.extra, p.val);
+      if (p.val === null) cleared++; else filled++;
+    });
+    lastEditedCell = '';
+    REV++; save();
+    renderMain();
+    const d = plan[0].input.dataset;
+    const f = $(d.code ? '.cell[data-code="' + d.code + '"][data-yi="' + d.yi + '"]'
+      : '.cell[data-extra="' + d.extra + '"][data-yi="' + d.yi + '"]');
+    if (f) f.focus();
+    const parts = filled ? ['Вставлено ' + filled + ' ' + plural(filled, ['значение', 'значения', 'значений'])] : [];
+    if (cleared) parts.push('очищено ' + cleared);
+    if (skipped) parts.push('пропущено ' + skipped);
+    toast(parts.join(' · '), filled ? 'good' : 'info');
+  }
+  /* ------------------------------------------ сетка форм: диапазон и клавиатура */
+  // Выделение живёт в DOM и в снимок рабочего места не попадает: это способ
+  // ввода, а не данные. Якорь — ячейка, с которой начинается прямоугольник;
+  // сама переменная объявлена рядом с lastEditedCell.
+  // Позиция ячейки — строка и колонка в матрице полей одной формы; строки без
+  // полей («Итого», заголовки разделов) в матрицу не входят.
+  function gridPos(el) {
+    const table = el.closest('table');
+    const field = el.dataset.code ? 'code' : el.dataset.extra ? 'extra' : '';
+    if (!table || !field) return null;
+    const sel = '.cell[data-' + field + ']';
+    const grid = [];
+    let row = -1, col = -1;
+    Array.from(table.querySelectorAll('tr')).forEach(function (tr) {
+      const cells = Array.from(tr.querySelectorAll(sel));
+      if (!cells.length) return;
+      const at = cells.indexOf(el);
+      if (at >= 0) { row = grid.length; col = at; }
+      grid.push(cells);
+    });
+    return col < 0 ? null : { grid: grid, row: row, col: col };
+  }
+  function gridCell(pos, row, col) {
+    return (pos.grid[row] || [])[col] || null;
+  }
+  function gridClear() { $$('.cell.sel').forEach(el => el.classList.remove('sel')); }
+  function gridPaint(from, to) {
+    gridClear();
+    const r0 = Math.min(from.row, to.row), r1 = Math.max(from.row, to.row);
+    const c0 = Math.min(from.col, to.col), c1 = Math.max(from.col, to.col);
+    for (let row = r0; row <= r1; row++) {
+      for (let col = c0; col <= c1; col++) {
+        const el = gridCell(from, row, col);
+        if (el) el.classList.add('sel');
+      }
+    }
+  }
+  // Заполнить вниз/вправо: вниз колонка повторяет верхнюю ячейку диапазона,
+  // вправо строка — левую. Вся операция — один шаг истории.
+  function gridFill(axis) {
+    const el = document.activeElement;
+    if (!el || !el.classList.contains('cell')) return toast('Поставьте курсор в ячейку формы отчётности', 'info');
+    const focus = gridPos(el);
+    if (!focus) return;
+    const down = axis === 'down';
+    const from = gridAnchor || focus;   // без выделения работаем с одной ячейкой
+    const r0 = Math.min(from.row, focus.row), r1 = Math.max(from.row, focus.row);
+    const c0 = Math.min(from.col, focus.col), c1 = Math.max(from.col, focus.col);
+    const one = r0 === r1 && c0 === c1;
+    if (!down && c0 === c1 && !one) return toast('Для заполнения вправо выделите годы правее', 'info');
+    // Одиночная ячейка берёт значение с края, как в Excel: Ctrl+D — сверху,
+    // Ctrl+R — из прошлого года. Диапазон повторяет свою крайнюю строку (вниз)
+    // или колонку (вправо).
+    const srcRow = down && one ? r0 - 1 : r0;
+    const srcCol = !down && one ? c0 - 1 : c0;
+    if (srcRow < 0) return toast('Выше первой строки формы брать нечего', 'info');
+    if (srcCol < 0) return toast('Левее первого года брать нечего', 'info');
+    const firstRow = srcRow + 1;   // заполняем всё ниже источника
+    const plan = [];
+    if (down) {
+      for (let col = c0; col <= c1; col++) {
+        const cell = gridCell(focus, srcRow, col);
+        const val = cell ? cellNumber(cell.value) : undefined;
+        if (val == null) continue;   // пустая ячейка (в т.ч. с подсказкой) — не источник
+        for (let row = firstRow; row <= r1; row++) plan.push({ input: gridCell(focus, row, col), val: val });
+      }
+    } else {
+      for (let row = r0; row <= r1; row++) {
+        const cell = gridCell(focus, row, srcCol);
+        const val = cell ? cellNumber(cell.value) : undefined;
+        if (val == null) continue;   // пустая ячейка (в т.ч. с подсказкой) — не источник
+        for (let col = srcCol + 1; col <= c1; col++) plan.push({ input: gridCell(focus, row, col), val: val });
+      }
+    }
+    if (!plan.length) return toast('Заполнять нечем: в ячейке-источнике нет числа', 'info');
+    gridWrite(plan, down ? 'заполнение вниз' : (one ? 'заполнение из прошлого года' : 'заполнение вправо'));
+  }
+  // Запись без перерисовки: значения меняются на месте, поэтому курсор и выделение
+  // остаются там же, а итоги и плашка баланса пересчитываются сразу.
+  function gridWrite(plan, label) {
+    const c = active();
+    if (!c) return;
+    snapshot(label);
+    plan.forEach(function (p) {
+      const el = p.input, code = el.dataset.code;
+      setCell(c.years[parseInt(el.dataset.yi, 10)], code ? 'code' : 'extra', code || el.dataset.extra, p.val);
+      el.value = p.val === null ? '' : p.val;
+      el.classList.toggle('blank', p.val === null);
+    });
+    lastEditedCell = '';
+    updateTotals(); REV++; save(); renderSidebar(); renderNav();
+    toast(label.charAt(0).toUpperCase() + label.slice(1) + ': ' + plan.length + ' ' +
+      plural(plan.length, ['ячейка', 'ячейки', 'ячеек']), 'good', { label: 'Отменить', fn: undo });
+  }
+  // Клавиатура в ячейках: Enter и ↑↓ ведут по строкам формы, ←→ двигают каретку
+  // внутри числа и переходят к соседнему году на его краю; Shift растягивает
+  // выделение, Ctrl+D/R заполняют его вниз и вправо; на одиночной ячейке
+  // Ctrl+D берёт значение сверху, Ctrl+R — из прошлого года.
+  function gridKey(ev) {
+    const el = ev.target;
+    if (!el.classList || !el.classList.contains('cell')) return false;
+    if (ev.metaKey || ev.ctrlKey) {
+      const k = ev.key.toLowerCase();
+      if (k !== 'd' && k !== 'r') return false;
+      ev.preventDefault();
+      gridFill(k === 'd' ? 'down' : 'right');
+      return true;
+    }
+    // Tab уводит курсор в следующее поле: старое выделение к нему не относится.
+    if (ev.key === 'Tab') { gridAnchor = null; gridClear(); return false; }
+    const pos = gridPos(el);
+    const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[ev.key];
+    const dRow = step ? step[0] : ev.key === 'Enter' ? (ev.shiftKey ? -1 : 1) : 0;
+    const dCol = step ? step[1] : 0;
+    if (!pos || (!dRow && !dCol)) return false;
+    // Горизонтальная стрелка сначала двигает каретку внутри числа; с Shift она
+    // всегда растягивает выделение, даже если текст ячейки выделен целиком.
+    if (dCol && !ev.shiftKey) {
+      const start = el.selectionStart, end = el.selectionEnd;
+      if (start !== end || (dCol < 0 ? start > 0 : start < el.value.length)) return false;
+    }
+    const next = gridCell(pos, pos.row + dRow, pos.col + dCol);
+    if (!next) return false;
+    ev.preventDefault();
+    if (ev.shiftKey && step) {
+      gridAnchor = gridAnchor || pos;
+      gridPaint(gridAnchor, gridPos(next));
+    } else if (!ev.shiftKey) {
+      gridAnchor = null; gridClear();
+    }
+    next.focus();
+    next.select();
+    return true;
+  }
   function updateTotals() {
     const c = active(); if (!c) return;
     const norms = c.years.map(y => E.normalize(y.data));
@@ -2995,6 +4910,23 @@
         (bad ? '<button class="btn sm" data-act="autobalance">Уравнять через стр. 1370</button>' : '') +
         '<span style="margin-left:auto;color:var(--dim);font-size:11.5px">Значения в тыс. ₽ · отрицательные статьи вводите положительным числом — знак учтён в формуле</span>';
     }
+    updateDeltas();
+  }
+  // Δ к прошлому году — подсказка, а не данные: живёт в DOM, пересчитывается
+  // на вводе и после отмены, в год ничего не пишет.
+  function updateDeltas() {
+    const c = active(); if (!c) return;
+    $$('.cell[data-yi]').forEach(function (input) {
+      const span = input.nextElementSibling;          // Δ идёт сразу за полем
+      if (!span || !span.classList.contains('cell-delta')) return;
+      const yi = parseInt(input.dataset.yi, 10), code = input.dataset.code;
+      const prev = prevNumber(c, yi, code ? 'code' : 'extra', code || input.dataset.extra);
+      const cur = cellNumber(input.value);
+      const diff = prev === null || cur === undefined || cur === null ? null : cur - prev;
+      span.textContent = diff === null ? '' : signedMoney(diff);
+      span.classList.toggle('up', diff !== null && diff > 0);
+      span.classList.toggle('down', diff !== null && diff < 0);
+    });
   }
 
   /* ==================================================================== СТАРТ */
@@ -3009,6 +4941,12 @@
     }
     const c = active();
     if (c) S.yearIdx = Math.min(S.yearIdx, c.years.length - 1);
+    journalRead();
+    mapRead();
+    logRead();
+    trashPurge();
+    backupsLoad();
+    idbOpen();
     const hashView = location.hash.replace('#/', '');
     if (VIEWS.some(v => v.id === hashView)) S.view = hashView;
     bind();

@@ -5,7 +5,9 @@
 
 Приложение собирается из `src/` в один самодостаточный `index.html`. Данные компании
 живут в браузере (`localStorage`), наружу ничего не отправляется; единственный сетевой
-запрос — к локальному серверу модели, если вы включили ассистента.
+запрос — к серверу модели, если вы включили ассистента. Адрес сервера задаётся в его
+настройках (по умолчанию `127.0.0.1`): контекст компании уходит только на этот адрес,
+поэтому приватность определяется им, а не приложением.
 
 ## Возможности
 
@@ -29,13 +31,26 @@
 Готовый установщик собирается одной командой и не требует внешних инструментов:
 
 ```bash
-npm run installer    # dist/installer.exe
+npm run installer    # dist/installer.exe, ~152 МБ: внутри приложение Electron
 ```
 
+Установщик ставит десктопное приложение: своё окно Electron со своим Chromium,
+меню на русском, печать отчёта по `Ctrl+P`, браузер на компьютере не нужен.
 Установка по-пользовательски, без прав администратора: файлы в
 `%LOCALAPPDATA%\Programs\FinSpectr`, ярлыки в меню «Пуск» и на рабочем столе,
-удаление — в «Параметрах» → «Приложения». Подробности, ключи и ограничения —
+удаление — в «Параметрах» → «Приложения».
+
+Альтернатива для машин, где Chromium уже есть: `installer.exe --web` (или
+радиокнопка «Окно браузера» в диалоге) ставит тот же интерфейс без Electron
+и открывает его в Edge или Chrome с `--app`. Подробности, ключи и ограничения —
 [установщик для Windows](docs/installer.md).
+
+Собрать приложение без установщика:
+
+```bash
+npm run desktop      # dist/desktop/FinSpectr-win32-x64/FinSpectr.exe
+npm start            # то же окно без упаковки, для разработки
+```
 
 ## Быстрый старт
 
@@ -64,15 +79,24 @@ npm run installer    # dist/installer.exe
 | H | [CHANGELOG](CHANGELOG.md) | ведётся |
 | — | [Оглавление документации](docs/README.md) · [Глоссарий](docs/glossary.md) · [Шаблон главы](docs/_template.md) | готово |
 
+Сводные PDF и DOCX собираются командой `npm run docs` → `dist/docs/`
+(нужны Chrome и Word); `npm run docs:chapters` собирает вдобавок отдельные
+файлы по главам — в `dist/docs/chapters/`.
+
 ## Разработка
 
-Нужен Node.js 18+ (проверено на Node 26) и npm. Зависимость одна — Puppeteer для QA.
+Нужен Node.js 18+ (проверено на Node 26) и npm. Зависимость одна — Puppeteer
+для QA и сборки PDF-версии документации.
 
 ```bash
-npm run build        # собрать index.html из src/
-npm run build:check  # проверить, что index.html совпадает с src/ (код выхода 1 при расхождении)
-npm test             # 121 unit-тест на node:test
-npm run installer    # установщик dist/installer.exe
+npm run build         # собрать index.html из src/
+npm run build:check   # проверить, что index.html совпадает с src/ (код выхода 1 при расхождении)
+npm start             # рабочее место в окне Electron
+npm run desktop       # приложение в dist/desktop/
+npm test              # 144 unit-теста на node:test
+npm run installer     # установщик dist/installer.exe
+npm run docs          # PDF и DOCX документации в dist/docs/
+npm run docs:chapters # то же плюс отдельный файл на каждую главу
 ```
 
 Правило: `index.html` не редактируется руками — он целиком собирается из `src/`.
@@ -83,10 +107,10 @@ npm run installer    # установщик dist/installer.exe
 ## Структура
 
 ```
-src/            исходники: shell.html, styles.css и 13 модулей
+src/            исходники: shell.html, styles.css и 14 модулей
 scripts/        build.mjs — сборка бандла, build-installer.mjs и make-icon.mjs — установщик
-test/           121 unit-тест и золотые фикстуры
-qa.mjs          131 проверка в реальном браузере + скриншоты в shots/
+test/           144 unit-теста и золотые фикстуры
+qa.mjs          155 проверок в реальном браузере + скриншоты в shots/
 testdata/       примеры .xlsx для импорта
 docs/           документация
 index.html      собранное приложение (результат npm run build)

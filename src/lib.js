@@ -305,36 +305,39 @@
   }
 
   /* -------------------------------------------------------------- иконки */
+  /* Набор иконок: линейные глифы 16×16 с круглыми концами (stroke 1.5 в обёртке
+     icon()). Геометрия выверена под мелкие кегли: отступы ≥1 юнита, ручные
+     «точки» (drag/dice) залиты currentColor. Все формы — один контурный класс. */
   const ICONS = {
-    search: '<circle cx="7" cy="7" r="5.2"/><path d="M11 11l4 4"/>',
+    search: '<circle cx="7" cy="7" r="4.7"/><path d="M10.6 10.6L14 14"/>',
     plus: '<path d="M8 3v10M3 8h10"/>',
-    close: '<path d="M4 4l8 8M12 4l-8 8"/>',
-    sun: '<circle cx="8" cy="8" r="3.2"/><path d="M8 1v1.6M8 13.4V15M1 8h1.6M13.4 8H15M3 3l1.1 1.1M11.9 11.9L13 13M13 3l-1.1 1.1M4.1 11.9L3 13"/>',
-    moon: '<path d="M13 9.5A5.6 5.6 0 016.5 3 5.8 5.8 0 1013 9.5z"/>',
-    sliders: '<path d="M2 4h8M12 4h2M2 8h3M7 8h7M2 12h6M10 12h4"/><circle cx="11" cy="4" r="1.6"/><circle cx="6" cy="8" r="1.6"/><circle cx="9" cy="12" r="1.6"/>',
+    close: '<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>',
+    sun: '<circle cx="8" cy="8" r="3.1"/><path d="M8 1.4v1.7M8 12.9v1.7M1.4 8h1.7M12.9 8h1.7M3.3 3.3l1.2 1.2M11.5 11.5l1.2 1.2M12.7 3.3l-1.2 1.2M4.5 11.5l-1.2 1.2"/>',
+    moon: '<path d="M8 2a4 4 0 006 6 6 6 0 11-6-6z"/>',
+    sliders: '<path d="M2 4h5.5M9.5 2.2v3.6M11.5 4h2.5M2 8h3M7 6.2v3.6M9 8h5M2 12h4M8.5 10.2v3.6M10.5 12h3.5"/>',
     doc: '<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3M6 8h4M6 11h4"/>',
-    book: '<path d="M3 2.6h4.2A1.8 1.8 0 019 4.4v9.2a1.8 1.8 0 00-1.8-1.4H3z"/><path d="M13 2.6H8.8A1.8 1.8 0 007 4.4v9.2a1.8 1.8 0 011.8-1.4H13z"/>',
-    table: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6.5h12M6 6.5V13"/>',
-    chart: '<path d="M2 13V3M2 13h12"/><path d="M5 10V7M8 10V4M11 10V8"/>',
-    shield: '<path d="M8 1.8l5 2v4.4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V3.8z"/><path d="M6 8l1.6 1.6L10.4 6.6"/>',
-    trash: '<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 9h5.6l.7-9"/>',
-    copy: '<rect x="5" y="5" width="9" height="9" rx="1.5"/><path d="M11 5V3.5A1.5 1.5 0 009.5 2h-6A1.5 1.5 0 002 3.5v6A1.5 1.5 0 003.5 11H5"/>',
-    download: '<path d="M8 2v8M5 7.5L8 10.5l3-3M3 13h10"/>',
-    upload: '<path d="M8 11V3M5 5.5L8 2.5l3 3M3 13h10"/>',
+    book: '<path d="M8 5.4C6.9 4.3 5.4 3.8 3.9 3.8H2.4v8.4h1.5c1.5 0 3 .5 4.1 1.6"/><path d="M8 5.4c1.1-1.1 2.6-1.6 4.1-1.6h1.5v8.4h-1.5c-1.5 0-3 .5-4.1 1.6"/><path d="M8 5.4v8.4"/>',
+    table: '<rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/><path d="M2 6.4h12M6.4 6.4v6.8"/>',
+    chart: '<path d="M2.6 2.6v10.8h10.8"/><path d="M5.4 13.4V9.2M8 13.4V4.4M10.6 13.4V7"/>',
+    shield: '<path d="M8 1.9l4.9 2v4.3c0 2.9-2 4.9-4.9 5.9-2.9-1-4.9-3-4.9-5.9V3.9z"/><path d="M6 8l1.6 1.6L10.4 6.6"/>',
+    trash: '<path d="M2.8 4.6h10.4"/><path d="M6.4 4.6V3.4a1 1 0 011-1h1.2a1 1 0 011 1v1.2"/><path d="M4.5 4.6l.6 7.8a1 1 0 001 .9h3.8a1 1 0 001-.9l.6-7.8"/>',
+    copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5V4A1.5 1.5 0 009 2.5H4A1.5 1.5 0 002.5 4v5A1.5 1.5 0 004 10.5h1.5"/>',
+    download: '<path d="M8 2.8v7.6M4.8 7.4L8 10.6l3.2-3.2"/><path d="M2.8 13.2h10.4"/>',
+    upload: '<path d="M8 10.6V2.8M4.8 6L8 2.8 11.2 6"/><path d="M2.8 13.2h10.4"/>',
     star: '<path d="M8 2l1.8 3.9 4.2.5-3.1 2.9.8 4.2L8 11.5 4.3 13.5l.8-4.2L2 6.4l4.2-.5z"/>',
     check: '<path d="M3 8.5l3.2 3.2L13 5"/>',
-    warn: '<path d="M8 2.5l6 11H2z"/><path d="M8 6.5v3.2M8 11.4v.1"/>',
-    info: '<circle cx="8" cy="8" r="6"/><path d="M8 7.4v4M8 5.1v.1"/>',
+    warn: '<path d="M8.79 3.98L13.11 11.82A.9.9 0 0112.31 13.2H3.69A.9.9 0 012.89 11.82L7.21 3.98A.9.9 0 018.79 3.98z"/><path d="M8 6.4v3.4M8 11.6v.1"/>',
+    info: '<circle cx="8" cy="8" r="5.9"/><path d="M8 7.3v4.2M8 4.8v.1"/>',
     cycle: '<path d="M13 8a5 5 0 11-1.6-3.7"/><path d="M13 2.5V5h-2.5"/>',
     trend: '<path d="M2 12l4-4 3 2.4L14 4"/><path d="M10.5 4H14v3.5"/>',
     drop: '<path d="M8 2.2s4 4.3 4 7a4 4 0 11-8 0c0-2.7 4-7 4-7z"/>',
     pulse: '<path d="M1.5 8h3l2-4 2.5 8 2-4h3.5"/>',
     menu: '<path d="M2 4h12M2 8h12M2 12h12"/>',
-    print: '<path d="M4.5 6V2.5h7V6"/><rect x="2.5" y="6" width="11" height="5" rx="1.2"/><path d="M4.5 10h7v3.5h-7z"/>',
-    dice: '<rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><circle cx="6" cy="6" r=".9"/><circle cx="10" cy="10" r=".9"/><circle cx="8" cy="8" r=".9"/>',
+    print: '<path d="M4.6 6.2V2.8h6.8v3.4"/><rect x="2.6" y="6.2" width="10.8" height="5" rx="1.3"/><path d="M4.6 9.9h6.8v3.5H4.6z"/>',
+    dice: '<rect x="2.5" y="2.5" width="11" height="11" rx="2.6"/><circle cx="5.9" cy="5.9" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="10.1" cy="10.1" r="1" fill="currentColor" stroke="none"/>',
     reset: '<path d="M3 8a5 5 0 105-5"/><path d="M3 3v3h3"/>',
-    grid: '<rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/>',
-    drag: '<circle cx="6" cy="4" r="1"/><circle cx="10" cy="4" r="1"/><circle cx="6" cy="8" r="1"/><circle cx="10" cy="8" r="1"/><circle cx="6" cy="12" r="1"/><circle cx="10" cy="12" r="1"/>',
+    grid: '<rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/>',
+    drag: '<circle cx="5.9" cy="4" r="1.1" fill="currentColor" stroke="none"/><circle cx="10.1" cy="4" r="1.1" fill="currentColor" stroke="none"/><circle cx="5.9" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="10.1" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="5.9" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="10.1" cy="12" r="1.1" fill="currentColor" stroke="none"/>',
     sparkle: '<path d="M8 2l1.4 4.6L14 8l-4.6 1.4L8 14l-1.4-4.6L2 8l4.6-1.4z"/><path d="M13 2v2.4M11.8 3.2h2.4"/>'
   };
   function icon(name, size, stroke) {
@@ -409,16 +412,22 @@
   }
   function wPara(text, o) {
     o = o || {};
+    // Порядок элементов pPr — по схеме OOXML: pStyle, keepNext, pBdr, shd,
+    // tabs, spacing, ind, jc. Word терпит иначе, но валидаторы — нет.
     let pPr = '<w:pPr>';
     if (o.style) pPr += '<w:pStyle w:val="' + o.style + '"/>';
-    if (o.align) pPr += '<w:jc w:val="' + o.align + '"/>';
-    if (o.shade) pPr += '<w:shd w:val="clear" w:fill="' + o.shade + '"/>';
+    if (o.keepNext) pPr += '<w:keepNext/>';
     if (o.border || o.borderBottom) pPr += '<w:pBdr>' +
       (o.border ? '<w:left w:val="single" w:sz="18" w:space="6" w:color="' + o.border + '"/>' : '') +
       (o.borderBottom ? '<w:bottom w:val="double" w:sz="6" w:space="6" w:color="' + o.borderBottom + '"/>' : '') +
       '</w:pBdr>';
+    if (o.shade) pPr += '<w:shd w:val="clear" w:fill="' + o.shade + '"/>';
+    if (o.tabs) pPr += '<w:tabs>' + o.tabs.map(function (t) {
+      return '<w:tab w:val="' + (t.val || 'right') + '" w:leader="' + (t.leader || 'none') + '" w:pos="' + t.pos + '"/>';
+    }).join('') + '</w:tabs>';
     pPr += '<w:spacing w:before="' + (o.before || 0) + '" w:after="' + (o.after || 120) + '"/>';
     if (o.indent) pPr += '<w:ind w:left="' + o.indent + '"/>';
+    if (o.align) pPr += '<w:jc w:val="' + o.align + '"/>';
     pPr += '</w:pPr>';
     const runs = Array.isArray(text) ? text.map(t => typeof t === 'string' ? wRun(t, o) : wRun(t.t, Object.assign({}, o, t))).join('') : wRun(text, o);
     return '<w:p>' + pPr + runs + '</w:p>';
@@ -429,7 +438,8 @@
     const widths = opts.widths || new Array(cols).fill(Math.floor(9200 / cols));
     let x = '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/>' +
       '<w:tblBorders><w:top w:val="single" w:sz="4" w:color="BFB6A4"/><w:left w:val="single" w:sz="4" w:color="BFB6A4"/><w:bottom w:val="single" w:sz="4" w:color="BFB6A4"/><w:right w:val="single" w:sz="4" w:color="BFB6A4"/><w:insideH w:val="single" w:sz="4" w:color="D6CDBB"/><w:insideV w:val="single" w:sz="4" w:color="D6CDBB"/></w:tblBorders>' +
-      '<w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid>' + widths.map(w => '<w:gridCol w:w="' + w + '"/>').join('') + '</w:tblGrid>';
+      '<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr>' +
+      '<w:tblGrid>' + widths.map(w => '<w:gridCol w:w="' + w + '"/>').join('') + '</w:tblGrid>';
     rows.forEach(function (r, ri) {
       x += '<w:tr>' + (ri === 0 ? '<w:trPr><w:tblHeader/></w:trPr>' : '');
       r.forEach(function (cell, ci) {
@@ -439,7 +449,7 @@
         x += '<w:tc><w:tcPr><w:tcW w:w="' + widths[ci] + '" w:type="dxa"/>' +
           (head ? '<w:shd w:val="clear" w:fill="E9E1D2"/>' : (c.fill ? '<w:shd w:val="clear" w:fill="' + c.fill + '"/>' : '')) +
           '<w:vAlign w:val="center"/></w:tcPr>' +
-          wPara(String(c.t == null ? '' : c.t), { b: head || c.b, align: ci === 0 ? 'left' : 'right', size: 17, color: c.color, after: 20, before: 20, mono: ci > 0 }) +
+          wPara(String(c.t == null ? '' : c.t), { b: head || c.b, align: c.align || (ci === 0 ? 'left' : 'right'), size: 17, color: c.color, after: 20, before: 20, mono: ci > 0 && c.align !== 'left' }) +
           '</w:tc>';
       });
       x += '</w:tr>';
@@ -458,18 +468,86 @@
       '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
   }
 
+  // Поле Word: PAGE и NUMPAGES считает сам Word при вёрстке, поэтому номера
+  // страниц в колонтитуле верны и при печати, и при экспорте в PDF.
+  const wFld = (instr, cached, o) => '<w:fldSimple w:instr="' + xesc(instr) + '">' + wRun(cached, o) + '</w:fldSimple>';
+  // Содержание: поле TOC по стилям заголовков. Пока поле не обновлено, в нём
+  // лежит список разделов, чтобы документ не печатался с пустой страницей.
+  function wToc(heads) {
+    let x = wPara('Содержание', { style: 'TOCHeading', size: 30, b: true, after: 240 });
+    heads.forEach(function (t, i) {
+      x += '<w:p><w:pPr><w:pStyle w:val="TOC1"/><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9200"/></w:tabs>' +
+        '<w:spacing w:after="80"/></w:pPr>';
+      if (i === 0) x += '<w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r>' +
+        '<w:r><w:instrText xml:space="preserve"> TOC \\o "1-2" \\h \\z \\u </w:instrText></w:r>' +
+        '<w:r><w:fldChar w:fldCharType="separate"/></w:r>';
+      x += wRun(t, { size: 21 }) + '<w:r><w:tab/></w:r>';
+      if (i === heads.length - 1) x += '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+      x += '</w:p>';
+    });
+    return x;
+  }
+  const XMLH = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+  // Колонтитул: слева раздел и компания, справа шифр системы. Нумерация — поля
+  // PAGE/NUMPAGES: их считает сам Word при вёрстке, в заготовке цифры не хранятся.
+  function wHeader(meta) {
+    const co = meta.company ? ' · ' + meta.company : '';
+    return XMLH + '<w:hdr ' + WNS + '><w:p><w:pPr><w:pBdr>' +
+      '<w:bottom w:val="single" w:sz="4" w:space="4" w:color="BFB6A4"/></w:pBdr>' +
+      '<w:tabs><w:tab w:val="right" w:pos="9200"/></w:tabs><w:spacing w:after="0"/></w:pPr>' +
+      wRun('Финансовый анализ' + co, { size: 17, color: '5A6472' }) +
+      '<w:r><w:tab/></w:r>' + wRun('ФинСпектр 1.0', { size: 17, color: '7A6A4F' }) +
+      '</w:p></w:hdr>';
+  }
+  function wFooter(meta) {
+    return XMLH + '<w:ftr ' + WNS + '><w:p><w:pPr>' +
+      '<w:tabs><w:tab w:val="right" w:pos="9200"/></w:tabs><w:spacing w:before="60" w:after="0"/></w:pPr>' +
+      wRun('Дата: ' + (meta.date || ''), { size: 17, color: '5A6472' }) +
+      '<w:r><w:tab/></w:r>' + wRun('стр. ', { size: 17, color: '5A6472' }) +
+      wFld(' PAGE ', '1', { size: 17, color: '1A2130', b: true }) +
+      wRun(' из ', { size: 17, color: '5A6472' }) +
+      wFld(' NUMPAGES ', '1', { size: 17, color: '5A6472' }) +
+      '</w:p></w:ftr>';
+  }
+  // Титульная страница без колонтитула: пустые части для режима titlePg.
+  const EMPTY_HF = XMLH + '<w:hdr ' + WNS + '><w:p/></w:hdr>';
+  const EMPTY_FTR = XMLH + '<w:ftr ' + WNS + '><w:p/></w:ftr>';
   // Шапка документа: то же, что титульный блок HTML-отчёта (название, период, дата).
   function wTitle(b) {
     const c = b.company || {};
     const years = b.years || [];
     const industry = (E.IND_BY_ID[c.industry] || {}).name || '';
     const sub = [industry, years.length ? 'период ' + years[0] + '–' + years[years.length - 1] : ''].filter(Boolean).join(' · ');
-    return wPara('АНАЛИТИЧЕСКИЙ ОТЧЁТ', { mono: true, size: 16, color: '7A6A4F', after: 40 }) +
+    let out = wPara('АНАЛИТИЧЕСКИЙ ОТЧЁТ', { mono: true, size: 16, color: '7A6A4F', after: 40 }) +
       wPara('Финансовое состояние', { size: 22, color: '55606F', after: 20 }) +
-      wPara(c.name || 'Без названия', { style: 'Heading1', size: 34, b: true, after: 80 }) +
+      wPara(c.name || 'Без названия', { style: 'DocTitle', size: 34, b: true, after: 80 }) +
       (sub ? wPara(sub, { size: 21, color: '55606F', after: 40 }) : '') +
       wPara('ИНН ' + (c.inn || '—') + (c.region ? ' · ' + c.region : ''), { mono: true, size: 19, color: '55606F', after: 20 }) +
       wPara('Дата: ' + (b.date || '') + ' · Система: ФинСпектр 1.0', { mono: true, size: 19, color: '55606F', after: 160, borderBottom: '1A2130' });
+    // Балл и пометка предварительного класса — прямо на титуле, как в HTML.
+    if (b.score !== undefined) {
+      const p = !!b.provisional;
+      out += wPara('Интегральный рейтинг: ' + b.score + ' / 100 · ' + (b.rating || '') + (p ? ' · КЛАСС ПРЕДВАРИТЕЛЬНЫЙ' : '') +
+        (b.band ? ' · ' + b.band : ''),
+        { size: 22, b: true, before: 140, indent: 120, after: p ? 60 : 160,
+          color: p ? '8A5A05' : '1A2130', shade: p ? 'FBF4E6' : 'F3EDE1', border: p ? 'B5730A' : '1A2130' });
+      if (p && b.base) {
+        out += wPara('База рейтинга: ' + b.base + '. Подробности — в разделе «Полнота и ограничения».',
+          { size: 18, color: '8A5A05', indent: 120, after: 160 });
+      }
+    }
+    // Сценарий «что если» — отдельной плашкой на титуле: документ с прогнозными
+    // числами не должен выглядеть как отчётность.
+    if (b.scenario) {
+      const fact = !!b.scenarioByFact;
+      out += wPara(b.scenario, {
+        size: 19, b: true, before: 90, indent: 120, after: 140,
+        color: fact ? '12864F' : '8A5A05',
+        shade: fact ? 'EDF7F0' : 'FBF4E6',
+        border: fact ? '12864F' : 'B5730A'
+      });
+    }
+    return out;
   }
 
   // blocks: [{type:'title'|'h1'|'h2'|'h3'|'p'|'table'|'callout'|'list'|'image'|'pagebreak'}]
@@ -477,6 +555,10 @@
     const media = [], rels = [];
     let body = '';
     let imgId = 0;
+    // Разделы для содержания — те же h2, что и в HTML-отчёте.
+    const heads = blocks.filter(b => b.type === 'h2').map(b => b.text);
+    const tb = blocks.find(b => b.type === 'title') || {};
+    const hf = { company: (tb.company || {}).name || '', date: tb.date || '' };
     for (const b of blocks) {
       if (b.type === 'h1') body += wPara(b.text, { style: 'Heading1', size: 34, b: true, after: 160 });
       else if (b.type === 'h2') body += wPara(b.text, { style: 'Heading2', size: 26, b: true, before: 260, after: 120, color: '1A2130' });
@@ -486,7 +568,11 @@
       else if (b.type === 'callout') body += wPara(b.text, { size: 21, shade: b.tone === 'bad' ? 'FCEEF0' : b.tone === 'good' ? 'EDF7F0' : 'FBF4E6', border: b.tone === 'bad' ? 'C42B45' : b.tone === 'good' ? '12864F' : 'B5730A', indent: 120, after: 160 });
       else if (b.type === 'list') b.items.forEach(it => { body += wPara([{ t: '• ', b: true }, { t: it }], { size: 21, indent: 200, after: 80 }); });
       else if (b.type === 'table') body += wTable(b.rows, { widths: b.widths });
-      else if (b.type === 'title') body += wTitle(b);
+      else if (b.type === 'title') {
+        // Титул, затем отдельная страница содержания — как в печатном отчёте.
+        body += wTitle(b) + '<w:p><w:r><w:br w:type="page"/></w:r></w:p>' +
+          wToc(heads) + '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+      }
       else if (b.type === 'pagebreak') body += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
       else if (b.type === 'image' && b.svg) {
         try {
@@ -502,33 +588,61 @@
       }
     }
     const doc = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document ' + WNS + '><w:body>' + body +
-      '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1000" w:right="850" w:bottom="1000" w:left="1000" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>';
+      '<w:sectPr>' +
+      '<w:headerReference w:type="default" r:id="rIdHdr"/><w:footerReference w:type="default" r:id="rIdFtr"/>' +
+      '<w:headerReference w:type="first" r:id="rIdHdrFirst"/><w:footerReference w:type="first" r:id="rIdFtrFirst"/>' +
+      '<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1000" w:right="850" w:bottom="1000" w:left="1000" w:header="708" w:footer="708" w:gutter="0"/><w:titlePg/></w:sectPr></w:body></w:document>';
     const styles = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:styles ' + WNS + '>' +
       '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="21"/><w:szCs w:val="21"/><w:lang w:val="ru-RU"/></w:rPr></w:rPrDefault></w:docDefaults>' +
       '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="34"/></w:rPr></w:style>' +
       '<w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:rPr><w:b/><w:sz w:val="26"/></w:rPr></w:style>' +
+      // Титул — без outlineLvl: иначе название компании попадало в содержание.
+      '<w:style w:type="paragraph" w:styleId="DocTitle"><w:name w:val="DocTitle"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="34"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="TOCHeading"><w:name w:val="TOC Heading"/><w:basedOn w:val="Normal"/><w:rPr><w:b/><w:sz w:val="30"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="TOC1"><w:name w:val="toc 1"/><w:basedOn w:val="Normal"/><w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9200"/></w:tabs><w:spacing w:after="80"/></w:pPr><w:rPr><w:sz w:val="21"/></w:rPr></w:style>' +
+      '<w:style w:type="paragraph" w:styleId="TOC2"><w:name w:val="toc 2"/><w:basedOn w:val="Normal"/><w:pPr><w:ind w:left="240"/></w:pPr></w:style>' +
       '</w:styles>';
     const ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
       '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
       '<Default Extension="png" ContentType="image/png"/>' +
       '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+      '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>' +
+      '<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' +
+      '<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' +
+      '<Override PartName="/word/header2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>' +
+      '<Override PartName="/word/footer2.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' +
       '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>' +
       '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>';
     const rootRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
       '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>';
     const docRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-      '<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' + rels.join('') + '</Relationships>';
+      '<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+      '<Relationship Id="rIdSettings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>' +
+      '<Relationship Id="rIdHdr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>' +
+      '<Relationship Id="rIdFtr" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' +
+      '<Relationship Id="rIdHdrFirst" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header2.xml"/>' +
+      '<Relationship Id="rIdFtrFirst" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer2.xml"/>' +
+      rels.join('') + '</Relationships>';
     const core = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">' +
       '<dc:title>' + xesc(meta.title) + '</dc:title><dc:creator>' + xesc(meta.author || 'ФинСпектр') + '</dc:creator>' +
       '<cp:lastModifiedBy>ФинСпектр</cp:lastModifiedBy><dcterms:created xsi:type="dcterms:W3CDTF">' + new Date().toISOString() + '</dcterms:created></cp:coreProperties>';
+    // updateFields: Word обновляет содержание при открытии, поэтому в PDF
+    // попадают настоящие номера страниц, а не заготовка.
+    const settings = XMLH + '<w:settings ' + WNS + '><w:zoom w:percent="100"/>' +
+      '<w:defaultTabStop w:val="708"/><w:updateFields w:val="true"/><w:compat/></w:settings>';
     const files = [
       { name: '[Content_Types].xml', data: ct },
       { name: '_rels/.rels', data: rootRels },
       { name: 'docProps/core.xml', data: core },
       { name: 'word/document.xml', data: doc },
       { name: 'word/styles.xml', data: styles },
+      { name: 'word/settings.xml', data: settings },
+      { name: 'word/header1.xml', data: wHeader(hf) },
+      { name: 'word/footer1.xml', data: wFooter(hf) },
+      { name: 'word/header2.xml', data: EMPTY_HF },
+      { name: 'word/footer2.xml', data: EMPTY_FTR },
       { name: 'word/_rels/document.xml.rels', data: docRels }
     ].concat(media);
     return new Blob([zipStore(files)], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
@@ -698,33 +812,59 @@
     return n - 1;
   }
 
+  // Пустая строка в таблице строк (<si/> или <si><t></t></si>) тоже занимает
+  // индекс. Если её пропустить, все следующие строки сдвигаются на одну —
+  // и в книге «пропадают» коды строк, подписи годов и реквизиты.
   function parseSharedStrings(xml) {
     const shared = [];
-    (xml.match(/<si\b[\s\S]*?<\/si>/g) || []).forEach(function (si) {
-      const parts = si.match(/<t\b[^>]*>[\s\S]*?<\/t>/g) || [];
-      shared.push(parts.map(t => unxml(t.replace(/^<t\b[^>]*>/, '').replace(/<\/t>$/, ''))).join(''));
+    (xml.match(/<si\b[^>]*\/>|<si\b[^>]*>[\s\S]*?<\/si>/g) || []).forEach(function (si) {
+      shared.push(unxml(cellRuns(si)));
     });
     return shared;
   }
 
+  // Текст «богатой» ячейки: все куски <r><t>…</t></r> подряд, без фонетики.
+  // Сноски Excel держит отдельным куском («г.» + «2»), поэтому куски склеиваем.
+  function cellRuns(body) {
+    const clean = String(body || '')
+      .replace(/<rPh\b[\s\S]*?<\/rPh>/g, '')
+      .replace(/<phoneticPr\b[^>]*\/>/g, '');
+    const parts = clean.match(/<t\b[^>]*>[\s\S]*?<\/t>/g) || [];
+    return parts.map(function (t) {
+      return t.replace(/^<t\b[^>]*>/, '').replace(/<\/t>$/, '');
+    }).join('');
+  }
+
   // Строки одного листа: массив массивов строк (пустые ячейки — '').
+  // Ячейку ищем по её собственному открывающему тегу и закрывающему </c>:
+  // внутри «богатой» ячейки есть самозакрытые теги (<rFont .../>, <color ... />),
+  // и поиск по первому "/>" обрывал её, теряя текст из выгрузки ФНС.
   function sheetRows(xml, shared) {
     const rows = [];
     (xml.match(/<row\b[\s\S]*?<\/row>/g) || []).forEach(function (rowXml) {
       const cells = [];
-      (rowXml.match(/<c\b[\s\S]*?(?:<\/c>|\/>)/g) || []).forEach(function (cXml) {
-        const ref = (cXml.match(/\br="([A-Z]+)\d+"/) || [])[1] || '';
-        const type = (cXml.match(/\bt="([^"]+)"/) || [])[1] || '';
+      const cellTag = /<c\b([^>]*?)(\/?)>/g;
+      let m;
+      while ((m = cellTag.exec(rowXml))) {
+        const attrs = m[1];
+        let body = '';
+        if (m[2] !== '/') {
+          const end = rowXml.indexOf('</c>', cellTag.lastIndex);
+          body = rowXml.slice(cellTag.lastIndex, end < 0 ? rowXml.length : end);
+          cellTag.lastIndex = end < 0 ? rowXml.length : end + 4;
+        }
+        const ref = (attrs.match(/\br="([A-Z]+)\d+"/) || [])[1] || '';
+        const type = (attrs.match(/\bt="([^"]+)"/) || [])[1] || '';
         let val = '';
         if (type === 'inlineStr') {
-          val = (cXml.match(/<t\b[^>]*>([\s\S]*?)<\/t>/) || [])[1] || '';
+          val = cellRuns(body);
         } else {
-          const v = (cXml.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
+          const v = (body.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
           if (v !== undefined) val = type === 's' ? (shared[parseInt(v, 10)] || '') : v;
         }
         const idx = ref ? colIndex(ref) : cells.length;
         cells[idx >= 0 ? idx : cells.length] = unxml(val).trim();
-      });
+      }
       rows.push(cells);
     });
     return rows;
@@ -898,6 +1038,42 @@
     return right || '';
   }
 
+  // Значение реквизита без разделителей: «231 001 001» → «231001001».
+  // Номер может стоять в самой подписи («КПП   231001001») или справа от неё.
+  function metaDigits(rows, ri, ci, len) {
+    const same = /(\d[\d\s\u00a0]{4,})\s*$/.exec(cellText(rows, ri, ci));
+    const val = String(same ? same[1] : metaValue(rows, ri, ci)).replace(/\D/g, '');
+    return len && val.length !== len ? '' : val;
+  }
+  function metaText(rows, ri, ci) {
+    const val = String(metaValue(rows, ri, ci)).replace(/\s+/g, ' ').trim();
+    return /^[-—–]+$/.test(val) ? '' : val;
+  }
+  // ОКОПФ выгрузки: «12300 Общества с ограниченной ответственностью».
+  function formOfOkopf(text) {
+    const t = String(text || '');
+    if (/12247|публичн\w*\s+акционерн/i.test(t)) return 'ПАО';
+    if (/12267|акционерн\w*\s+общество/i.test(t)) return 'АО';
+    if (/12300|ограниченной\s+ответственност/i.test(t)) return 'ООО';
+    return '';
+  }
+  // «Тыс. руб.» в отчёте — множитель к рублям, в которых работает движок.
+  function unitScale(text) {
+    const t = String(text || '').toLowerCase();
+    if (/тыс\.?\s*(руб|₽)/.test(t)) return 1000;
+    if (/млн\.?\s*(руб|₽)/.test(t)) return 1000000;
+    return 0;
+  }
+  // Регион из адреса: «350000, Краснодарский край, г. Краснодар…» → «Краснодарский край».
+  const REGION_PART = /(край|область|республика|автономн\w*\s+округ|москва|санкт-петербург|севастополь)/i;
+  function regionOf(address) {
+    const parts = String(address || '').split(',');
+    for (let i = 0; i < parts.length; i++) {
+      const t = parts[i].replace(/\d{5,6}/g, '').replace(/^(?:г\.\s*о\.|г\.)\s*/i, '').trim();
+      if (t && REGION_PART.test(t)) return t;
+    }
+    return '';
+  }
   // Реквизиты компании: значение может стоять справа от подписи (выгрузка ГИР БО)
   // или под ней. Подписи раздела «Наименование показателя» пропускаем.
   function collectMeta(rows, meta) {
@@ -917,6 +1093,22 @@
             if (val.length === 10 || val.length === 12) meta.inn = val;
           }
         }
+        if (!meta.kpp && /^кпп(?![а-яёa-z])/i.test(t)) meta.kpp = metaDigits(rows, ri, ci, 9);
+        if (!meta.ogrn && /^огрн(?:\s*\/\s*огрнип)?(?![а-яёa-z])/i.test(t)) {
+          const val = metaDigits(rows, ri, ci);
+          if (val.length === 13 || val.length === 15) meta.ogrn = val;
+        }
+        if (!meta.okpo && /^(?:код\s+по\s+)?окпо(?![а-яёa-z])/i.test(t)) meta.okpo = metaDigits(rows, ri, ci, 8);
+        if (!meta.okved && /^(?:код\s+по\s+)?оквэд\d?(?![а-яёa-z])/i.test(t)) {
+          const val = metaText(rows, ri, ci);
+          if (/^\d{2}(?:\.\d{1,3}){0,3}$/.test(val)) meta.okved = val;
+        }
+        if (!meta.address && /^(?:местонахождение|адрес)(?![а-яёa-z])/i.test(t)) {
+          meta.address = metaText(rows, ri, ci);
+          if (meta.address) meta.region = meta.region || regionOf(meta.address);
+        }
+        if (!meta.form && /организационно-правовая\s+форма/i.test(t)) meta.form = formOfOkopf(metaText(rows, ri, ci));
+        if (!meta.scale && /^единица\s+измерения/i.test(t)) meta.scale = unitScale(metaText(rows, ri, ci));
       });
     });
   }
@@ -929,18 +1121,16 @@
     return !!(E.LINE_BY_CODE[raw] && E.LINE_BY_CODE[raw].input);
   }
 
-  // Шаблон ФинСпектр «Код | Показатель | 2023 | 2024»: заголовок с двумя и более
-  // годами и хотя бы одна строка с известным кодом в первой колонке. Проверка
-  // строгая: в выгрузке ФНС первый лист — «Сведения об организации», и год в его
-  // ячейке («Отчетный год | 2025») не должен включать режим шаблона.
+  // Шаблон ФинСпектр «Код | Показатель | 2023 | 2024»: строка заголовка с годами
+  // в любой подписи («2024», «2024 год», «на 31.12.2024») и строка с известным
+  // кодом под ней. Лист «Сведения об организации» из выгрузки ФНС не подходит:
+  // в нём нет строк отчётности с кодом.
   function parseTemplate(book) {
     for (const sheet of (book || [])) {
       const rows = (sheet && sheet.rows) || [];
-      for (let i = 0; i < Math.min(rows.length, 25); i++) {
+      for (let i = 0; i < Math.min(rows.length, 40); i++) {
         const head = (rows[i] || []).map(v => String(v == null ? '' : v).trim());
-        const seen = {};
-        head.forEach(function (v, j) { if (j > 0 && /^(19|20)\d{2}$/.test(v)) seen[v] = 1; });
-        if (Object.keys(seen).length < 2) continue;
+        if (!E.yearColumns(head).length) continue;
         const data = rows.slice(i + 1);
         if (!data.some(r => knownCode(r && r[0]))) continue;
         return { sheet: sheet.name || '', head: head, rows: data };
@@ -950,10 +1140,11 @@
   }
 
   function parseReport(book) {
-    const meta = { name: '', inn: '' };
+    const meta = { name: '', inn: '', kpp: '', ogrn: '', okpo: '', okved: '', address: '', region: '', form: '', scale: 0 };
     const codes = {};
     const years = {};
     const sheets = [];
+    const stats = [];
     (book || []).forEach(function (sheet) {
       const rows = (sheet && sheet.rows) || [];
       collectMeta(rows, meta);
@@ -967,6 +1158,8 @@
         const dst = codes[r.code] || (codes[r.code] = {});
         Object.keys(r.vals).forEach(function (y) { if (dst[y] === undefined) dst[y] = r.vals[y]; });
       });
+      // Сколько строк разобрано на каждом листе: видно, что перенеслось, а что нет.
+      stats.push({ name: sheet.name || '', rows: found, total: rows.length });
       // Годы берём только с листов, где действительно разобраны строки отчётности:
       // даты на служебных листах не должны попадать в набор периодов.
       if (!found) return;
@@ -978,7 +1171,8 @@
       years: Object.keys(years).map(Number).sort((a, b) => a - b),
       codes: codes,
       forms: sheets.length,
-      sheets: sheets
+      sheets: sheets,
+      stats: stats
     };
   }
 
