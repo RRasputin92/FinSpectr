@@ -1,15 +1,16 @@
 /* ============================================================================
    ФинСпектр · установщик для Windows
    ----------------------------------------------------------------------------
-   Один exe без внешних зависимостей: приложение лежит внутри него zip-архивом
-   (встроенный ресурс FinSpectrPayload.zip) и распаковывается при установке.
+   Один exe без внешних зависимостей: внутри него zip-архивом лежат два набора
+   (встроенный ресурс FinSpectrPayload.zip): app/ — приложение на Electron,
+   web/ — тот же интерфейс для окна браузера. По умолчанию ставится app/.
 
    Установка по-пользовательски, без прав администратора:
    %LOCALAPPDATA%\Programs\FinSpectr, ярлыки в меню «Пуск» и на рабочем столе,
    запись в «Программы и компоненты» со ссылкой на этот же exe (--uninstall).
 
    Сборка: npm run installer (scripts\build-installer.mjs → csc.exe из .NET).
-   Ключи: --silent, --dir <путь>, --no-shortcuts, --uninstall.
+   Ключи: --silent, --dir <путь>, --no-shortcuts, --uninstall, --web.
    ========================================================================== */
 using System;
 using System.Drawing;
@@ -36,6 +37,8 @@ namespace FinSpectr.Setup
         internal static bool UninstallMode;
         internal static bool OpenAfter;
         internal static bool DesktopShortcut = true;
+        /* Запасной режим: окно браузера вместо Electron-приложения (ключ --web). */
+        internal static bool WebMode;
 
         [STAThread]
         static int Main(string[] args)
@@ -63,6 +66,7 @@ namespace FinSpectr.Setup
                 if (a == "--silent") Silent = true;
                 else if (a == "--uninstall") UninstallMode = true;
                 else if (a == "--no-shortcuts") NoShortcuts = true;
+                else if (a == "--web") WebMode = true;
                 else if (a == "--dir" && i + 1 < args.Length) InstallDir = args[++i];
             }
             if (string.IsNullOrEmpty(InstallDir))
@@ -93,9 +97,35 @@ namespace FinSpectr.Setup
             if (!silent && OpenAfter) Launch();
         }
 
-        /* Приложение внутри exe: zip с index.html, документацией и иконкой. */
+        static string AppExe()
+        {
+            return Path.Combine(InstallDir, @"app\FinSpectr.exe");
+        }
+
+        /* Чем запускать установленное — одно место для ярлыков, реестра и запуска
+           после установки: либо свой FinSpectr.exe, либо браузер с --app. */
+        internal static void Target(out string target, out string arguments, out string icon)
+        {
+            if (!WebMode)
+            {
+                target = AppExe();
+                arguments = "";
+                icon = target;
+                return;
+            }
+            icon = Path.Combine(InstallDir, IconName);
+            string index = IndexPath();
+            string browser = Browser();
+            target = browser != null ? browser : index;
+            arguments = browser != null ? "--app=\"" + new Uri(index).AbsoluteUri + "\"" : "";
+        }
+
+        /* В exe лежат два набора: app/ — приложение на Electron, web/ — тот же
+           интерфейс для окна браузера. На диск попадает выбранный набор плюс
+           общие файлы в корне zip (иконка, лицензия, README). */
         static void ExtractPayload(string dir)
         {
+            string folder = WebMode ? "web/" : "app/";
             Assembly asm = Assembly.GetExecutingAssembly();
             using (Stream stream = asm.GetManifestResourceStream(PayloadName))
             {
@@ -104,13 +134,16 @@ namespace FinSpectr.Setup
                 {
                     foreach (ZipArchiveEntry entry in zip.Entries)
                     {
-                        string rel = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                        // ZipArchiveEntry.FullName на Windows может отдавать '\', поэтому
+                        // разделитель приводим к '/' до любых проверок.
+                        string name = entry.FullName.Replace('\\', '/');
+                        bool shared = name.IndexOf('/') < 0;
+                        if (!shared && !name.StartsWith(folder, StringComparison.Ordinal)) continue;
+                        // Префикс сохраняем: в папке установки должно быть app\ или web\,
+                        // иначе файлы Electron лягут в корень вперемешку с ярлыками.
+                        string rel = name.Replace('/', Path.DirectorySeparatorChar);
+                        if (rel.Length == 0 || rel.EndsWith(Path.DirectorySeparatorChar.ToString())) continue;
                         string dest = Path.Combine(dir, rel);
-                        if (rel.EndsWith(Path.DirectorySeparatorChar.ToString()))
-                        {
-                            Directory.CreateDirectory(dest);
-                            continue;
-                        }
                         Directory.CreateDirectory(Path.GetDirectoryName(dest));
                         using (Stream input = entry.Open())
                         using (FileStream output = File.Create(dest))
@@ -144,17 +177,13 @@ namespace FinSpectr.Setup
 
         internal static string IndexPath()
         {
-            return Path.Combine(InstallDir, "index.html");
+            return Path.Combine(InstallDir, "web", "index.html");
         }
 
-        /* Ярлык открывает приложение окном браузера без адресной строки;
-           если Chromium-браузера нет — обычным браузером по умолчанию. */
         static void WriteShortcut(string linkPath)
         {
-            string index = IndexPath();
-            string browser = Browser();
-            string target = browser != null ? browser : index;
-            string arguments = browser != null ? "--app=\"" + new Uri(index).AbsoluteUri + "\"" : "";
+            string target, arguments, icon;
+            Target(out target, out arguments, out icon);
             Type shellType = Type.GetTypeFromProgID("WScript.Shell");
             object shell = Activator.CreateInstance(shellType);
             object link = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { linkPath });
@@ -162,7 +191,7 @@ namespace FinSpectr.Setup
             linkType.InvokeMember("TargetPath", BindingFlags.SetProperty, null, link, new object[] { target });
             linkType.InvokeMember("Arguments", BindingFlags.SetProperty, null, link, new object[] { arguments });
             linkType.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, link, new object[] { InstallDir });
-            linkType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, link, new object[] { Path.Combine(InstallDir, IconName) });
+            linkType.InvokeMember("IconLocation", BindingFlags.SetProperty, null, link, new object[] { icon });
             linkType.InvokeMember("Description", BindingFlags.SetProperty, null, link, new object[] { AppName + " · анализ финансового состояния" });
             linkType.InvokeMember("Save", BindingFlags.InvokeMethod, null, link, null);
             Marshal.ReleaseComObject(link);
@@ -172,12 +201,14 @@ namespace FinSpectr.Setup
         static void WriteRegistry()
         {
             string uninstaller = Path.Combine(InstallDir, UninstallerName);
+            string target, arguments, icon;
+            Target(out target, out arguments, out icon);
             using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RegKey))
             {
                 key.SetValue("DisplayName", AppName + " " + SetupInfo.Version);
                 key.SetValue("DisplayVersion", SetupInfo.Version);
                 key.SetValue("Publisher", AppName);
-                key.SetValue("DisplayIcon", Path.Combine(InstallDir, IconName));
+                key.SetValue("DisplayIcon", icon);
                 key.SetValue("InstallLocation", InstallDir);
                 key.SetValue("UninstallString", "\"" + uninstaller + "\" --uninstall");
                 key.SetValue("QuietUninstallString", "\"" + uninstaller + "\" --uninstall --silent");
@@ -200,10 +231,9 @@ namespace FinSpectr.Setup
 
         internal static void Launch()
         {
-            string index = IndexPath();
-            string browser = Browser();
-            if (browser != null) ProcessStart(browser, "--app=\"" + new Uri(index).AbsoluteUri + "\"");
-            else ProcessStart(index, "");
+            string target, arguments, icon;
+            Target(out target, out arguments, out icon);
+            ProcessStart(target, arguments);
         }
 
         static void ProcessStart(string file, string arguments)
@@ -221,15 +251,16 @@ namespace FinSpectr.Setup
         /* ------------------------------------------------------------- удаление */
         static int Uninstall()
         {
-            if (!Directory.Exists(InstallDir) && !File.Exists(IndexPath()))
+            // Установка могла быть в другую папку (--dir): тогда её берём из
+            // расположения самого деинсталлятора, а не из умолчания.
+            if (!Directory.Exists(Path.Combine(InstallDir, "app")) && !Directory.Exists(Path.Combine(InstallDir, "web")))
             {
-                string selfDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
-                if (File.Exists(Path.Combine(selfDir, "index.html"))) InstallDir = selfDir;
+                InstallDir = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
             }
             if (!Silent)
             {
                 string text = "Удалить «" + AppName + "» с этого компьютера?\n\n" +
-                    "Данные, сохранённые в браузере, и выгруженные файлы останутся на месте.";
+                    "Данные рабочего места и выгруженные файлы останутся на месте.";
                 if (MessageBox.Show(text, AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 0;
             }
@@ -258,6 +289,8 @@ namespace FinSpectr.Setup
     /* ------------------------------------------------------------- диалог */
     class SetupForm : Form
     {
+        readonly RadioButton appMode;
+        readonly RadioButton webMode;
         readonly CheckBox desktop;
         readonly CheckBox open;
         readonly Button install;
@@ -268,7 +301,7 @@ namespace FinSpectr.Setup
         public SetupForm()
         {
             Text = "Установка " + Program.AppName + " " + SetupInfo.Version;
-            ClientSize = new Size(500, 300);
+            ClientSize = new Size(520, 392);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -288,45 +321,62 @@ namespace FinSpectr.Setup
             sub.SetBounds(26, 52, 440, 20);
             Controls.Add(sub);
 
+            Label modeLabel = new Label();
+            modeLabel.Text = "Способ запуска:";
+            modeLabel.ForeColor = Color.FromArgb(100, 118, 154);
+            modeLabel.SetBounds(26, 84, 460, 20);
+            Controls.Add(modeLabel);
+
+            appMode = new RadioButton();
+            appMode.Text = "Приложение FinSpectr.exe — свой Chromium, меню и печать";
+            appMode.Checked = true;
+            appMode.SetBounds(26, 106, 470, 22);
+            Controls.Add(appMode);
+
+            webMode = new RadioButton();
+            webMode.Text = "Окно браузера (Edge или Chrome) — без установки Chromium";
+            webMode.SetBounds(26, 130, 470, 22);
+            Controls.Add(webMode);
+
             Label path = new Label();
-            path.Text = "Приложение будет установлено в папку:\n" + Program.InstallDir;
-            path.SetBounds(26, 84, 440, 42);
+            path.Text = "Папка установки:\n" + Program.InstallDir;
+            path.SetBounds(26, 162, 470, 42);
             Controls.Add(path);
 
             desktop = new CheckBox();
             desktop.Text = "Ярлык на рабочем столе";
             desktop.Checked = true;
-            desktop.SetBounds(26, 136, 400, 22);
+            desktop.SetBounds(26, 210, 400, 22);
             Controls.Add(desktop);
 
             open = new CheckBox();
             open.Text = "Открыть " + Program.AppName + " после установки";
             open.Checked = true;
-            open.SetBounds(26, 160, 400, 22);
+            open.SetBounds(26, 234, 400, 22);
             Controls.Add(open);
 
             hint = new Label();
             hint.Text = "Установка не требует прав администратора. Данные рабочего места\n" +
-                "хранятся в браузере на этом компьютере и при удалении не стираются.";
+                "хранятся в профиле пользователя и при удалении не стираются.";
             hint.ForeColor = Color.FromArgb(100, 118, 154);
-            hint.SetBounds(26, 188, 440, 36);
+            hint.SetBounds(26, 262, 470, 36);
             Controls.Add(hint);
 
             bar = new ProgressBar();
             bar.Style = ProgressBarStyle.Marquee;
             bar.Visible = false;
-            bar.SetBounds(26, 232, 448, 8);
+            bar.SetBounds(26, 314, 468, 8);
             Controls.Add(bar);
 
             install = new Button();
             install.Text = "Установить";
-            install.SetBounds(286, 254, 100, 30);
+            install.SetBounds(306, 328, 100, 30);
             install.Click += OnInstall;
             Controls.Add(install);
 
             cancel = new Button();
             cancel.Text = "Отмена";
-            cancel.SetBounds(394, 254, 80, 30);
+            cancel.SetBounds(414, 328, 80, 30);
             cancel.Click += delegate { Close(); };
             Controls.Add(cancel);
 
@@ -340,9 +390,12 @@ namespace FinSpectr.Setup
             cancel.Enabled = false;
             desktop.Enabled = false;
             open.Enabled = false;
+            appMode.Enabled = false;
+            webMode.Enabled = false;
             bar.Visible = true;
             Program.DesktopShortcut = desktop.Checked;
             Program.OpenAfter = open.Checked;
+            Program.WebMode = webMode.Checked;
             Application.DoEvents();
             try
             {
@@ -355,6 +408,8 @@ namespace FinSpectr.Setup
                 cancel.Enabled = true;
                 desktop.Enabled = true;
                 open.Enabled = true;
+                appMode.Enabled = true;
+                webMode.Enabled = true;
                 MessageBox.Show("Не удалось установить приложение:\n" + ex.Message,
                     Program.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;

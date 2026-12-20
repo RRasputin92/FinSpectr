@@ -46,6 +46,7 @@ export async function buildHtml() {
     SCENARIO: '\n' + trimEnd(read('src/scenario.js')) + '\n',
     ASSISTANT: '\n' + trimEnd(read('src/assistant.js')) + '\n',
     LIB: '\n' + trimEnd(read('src/lib.js')) + '\n',
+    CELLMATH: '\n' + trimEnd(read('src/cellmath.js')) + '\n',
     APP: '\n' + trimEnd(read('src/app.js')) + '\n'
   };
 

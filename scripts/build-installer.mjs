@@ -3,10 +3,11 @@
    ----------------------------------------------------------------------------
    npm run installer
 
-   Что делает: пересобирает index.html, собирает иконку, готовит полезную
-   нагрузку (приложение, лицензия, документация, README), упаковывает её в
-   zip,    компилирует installer/Setup.cs штатным csc.exe из .NET Framework и
-   получает dist/installer.exe.
+   Что делает: собирает приложение npm run desktop, собирает иконку, готовит
+   полезную нагрузку из двух наборов — app/ (Electron) и web/ (index.html для
+   окна браузера, запасной режим), упаковывает её в zip, компилирует
+   installer/Setup.cs штатным csc.exe из .NET Framework и получает
+   dist/installer.exe.
 
    Внешних инструментов не нужно: ни Inno Setup, ни NSIS, ни 7-Zip. Нужен
    только .NET Framework 4.x, который есть в Windows 10/11 по умолчанию.
@@ -21,6 +22,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'dist');
 const WORK = join(DIST, 'installer');
 const PAYLOAD = join(WORK, 'payload');
+const NAME = 'FinSpectr';
 
 function fail(message) {
   console.error('✗ ' + message);
@@ -49,11 +51,18 @@ const README = [
   '===============================================',
   '',
   'Запуск: ярлык «ФинСпектр» в меню «Пуск» (или на рабочем столе).',
-  'Приложение открывается окном браузера без адресной строки.',
+  '',
+  'Два способа запуска — выбираются при установке:',
+  '  приложение (по умолчанию) — app\\FinSpectr.exe: свой Chromium, окно с меню,',
+  '    печать отчёта по Ctrl+P, браузер на компьютере не нужен;',
+  '  окно браузера (ключ --web) — web\\index.html в Edge или Chrome с --app;',
+  '    этот вариант ставится, если Chromium уже есть и лишний браузер не нужен.',
   '',
   'Где хранятся данные',
-  '  Рабочее место (компании, параметры, сценарии) хранится в браузере на этом',
-  '  компьютере (localStorage). Резервная копия — «Отчёт» → «Проект JSON».',
+  '  Приложение держит рабочее место в профиле пользователя:',
+  '  %APPDATA%\\ФинСпектр. Браузерный режим — в localStorage браузера,',
+  '  привязанного к file:///…\\web\\index.html.',
+  '  Резервная копия — «Отчёт» → «Проект JSON».',
   '  Удаление приложения данные не стирает.',
   '',
   'Локальный ассистент (необязательно)',
@@ -80,18 +89,24 @@ async function main() {
   const csc = findCsc();
   if (!csc) fail('не найден csc.exe (.NET Framework 4.x). Установите .NET Framework или задайте переменную CSC.');
 
-  console.log('• сборка index.html');
-  if (run(process.execPath, [join(ROOT, 'scripts', 'build.mjs')]) !== 0) fail('сборка index.html не удалась');
+  console.log('• сборка приложения (Electron)');
+  if (run(process.execPath, [join(ROOT, 'scripts', 'build-desktop.mjs')]) !== 0) fail('сборка приложения не удалась');
+  const APP_SRC = join(DIST, 'desktop', NAME + '-win32-x64');
+  if (!existsSync(join(APP_SRC, NAME + '.exe'))) fail('нет папки приложения: ' + APP_SRC);
 
   console.log('• подготовка файлов установки');
   rmSync(WORK, { recursive: true, force: true });
   mkdirSync(PAYLOAD, { recursive: true });
-  cpSync(join(ROOT, 'index.html'), join(PAYLOAD, 'index.html'));
-  cpSync(join(ROOT, 'LICENSE'), join(PAYLOAD, 'LICENSE.txt'));
+  // app/ — установка по умолчанию: Electron со своим Chromium.
+  cpSync(APP_SRC, join(PAYLOAD, 'app'), { recursive: true });
+  // web/ — запасной режим (--web): то же окно, но в Edge или Chrome.
+  mkdirSync(join(PAYLOAD, 'web'));
+  cpSync(join(ROOT, 'index.html'), join(PAYLOAD, 'web', 'index.html'));
+  if (existsSync(join(ROOT, 'docs'))) cpSync(join(ROOT, 'docs'), join(PAYLOAD, 'web', 'docs'), { recursive: true });
   for (const name of ['CHANGELOG.md', 'README.md']) {
-    if (existsSync(join(ROOT, name))) cpSync(join(ROOT, name), join(PAYLOAD, name));
+    if (existsSync(join(ROOT, name))) cpSync(join(ROOT, name), join(PAYLOAD, 'web', name));
   }
-  if (existsSync(join(ROOT, 'docs'))) cpSync(join(ROOT, 'docs'), join(PAYLOAD, 'docs'), { recursive: true });
+  cpSync(join(ROOT, 'LICENSE'), join(PAYLOAD, 'LICENSE.txt'));
   writeFileSync(join(PAYLOAD, 'README.txt'), README, 'utf8');
 
   console.log('• иконка');
@@ -99,7 +114,7 @@ async function main() {
   const icoBytes = writeIcon(ico);
   cpSync(ico, join(PAYLOAD, 'FinSpectr.ico'));
 
-  console.log('• упаковка в zip');
+  console.log('• упаковка в zip (внутри Electron — минуты две)');
   const zip = join(WORK, 'payload.zip');
   const psCommand = 'Add-Type -AssemblyName System.IO.Compression.FileSystem; ' +
     '[System.IO.Compression.ZipFile]::CreateFromDirectory(' +
