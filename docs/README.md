@@ -32,6 +32,24 @@
 - **Установка на компьютер:** [установщик для Windows](installer.md).
 - **Сборка и тесты:** [руководство разработчика](development.md).
 
+## PDF и DOCX
+
+```bash
+npm run docs
+```
+
+Собирает `README.md`, главы `docs/*.md` и `CHANGELOG.md` в один документ:
+`dist/docs/FinSpectr-documentation.pdf` (headless Chrome) и
+`dist/docs/FinSpectr-documentation.docx` (Word COM, Windows). Внутри — титул,
+оглавление, таблицы, блоки кода и скриншоты из `shots/`; картинки вкладываются
+в DOCX, поэтому файл переносится без папки `shots/`. `dist/` в git не попадает:
+PDF и DOCX всегда пересобираются из Markdown-источников.
+
+Отдельные файлы по главам — `npm run docs:chapters` (флаг `--chapters`):
+каждый документ свода выходит своей парой `dist/docs/chapters/01-readme.*`,
+`02-quick-start.*` и так далее, с тем же титулом, оформлением и оглавлением
+по разделам главы. Свод собирается и в этом режиме.
+
 ## Правила
 
 1. Документ описывает только то, что есть в коде. Нереализованные возможности
