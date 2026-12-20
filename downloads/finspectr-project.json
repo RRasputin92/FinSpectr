@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "exported": "2026-11-24T13:15:21.176Z",
+  "exported": "2026-12-05T15:54:42.992Z",
   "companies": [
     {
       "id": "c1",
@@ -1376,7 +1376,12 @@
         }
       ],
       "created": "2026-01-12",
-      "starred": false
+      "starred": false,
+      "kpp": "",
+      "ogrn": "",
+      "okpo": "",
+      "okved": "",
+      "address": ""
     },
     {
       "id": "c7",
