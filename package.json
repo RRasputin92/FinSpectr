@@ -1,14 +1,19 @@
 {
   "name": "workspace",
   "version": "1.0.0",
+  "main": "electron/main.js",
   "directories": {
     "test": "test"
   },
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:check": "node scripts/build.mjs --check",
+    "desktop": "node scripts/build-desktop.mjs",
+    "docs": "node scripts/build-docs.mjs",
+    "docs:chapters": "node scripts/build-docs.mjs --chapters",
     "installer": "node scripts/build-installer.mjs",
     "icon": "node scripts/make-icon.mjs",
+    "start": "electron .",
     "test": "node --test test/"
   },
   "keywords": [],
@@ -16,6 +21,8 @@
   "license": "Apache-2.0",
   "description": "",
   "devDependencies": {
+    "@electron/packager": "^20.3.0",
+    "electron": "^45.5.0",
     "puppeteer": "^24.43.1"
   }
 }
