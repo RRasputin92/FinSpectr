@@ -1578,3 +1578,70 @@ table.data tr.grand-row td, table.data tr.tot-row td { background: rgba(0,48,73,
   .standard-hero-stats { gap: 16px; padding-right: 0; }
   .standard-hero-stats b { font-size: 19px; }
 }
+
+/* ------------------------------------------------------------------------
+   KPI cards · final alignment and brand accents
+   The sparkline is a real grid row, not an absolutely positioned decoration:
+   every card gets the same baseline and long target labels cannot push it away.
+   ------------------------------------------------------------------------ */
+.mg-kpi {
+  display: grid;
+  grid-template-rows: auto auto minmax(25px, auto) 22px;
+  min-height: 132px;
+  padding: 12px 13px 9px;
+  border-left-width: 4px;
+}
+.mg-kpi.good { --mg: var(--brand-orange); }
+.mg-kpi.warn { --mg: var(--brand-orange); }
+.mg-kpi-h { min-width: 0; }
+.mg-kpi-h b { min-width: 0; }
+.mg-kpi-v { min-width: 0; margin-top: 6px; }
+.mg-kpi-t {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  align-self: start;
+}
+.mg-kpi-s {
+  position: static;
+  align-self: end;
+  justify-self: stretch;
+  width: 100%;
+  height: 22px;
+  opacity: .72;
+  pointer-events: none;
+  overflow: hidden;
+}
+.mg-kpi-s .spark { display: block; width: 100%; height: 22px; }
+
+/* Positive actions use the brand gradient rather than a second green brand. */
+:root { --brand-gradient: linear-gradient(135deg, #F77F00 0%, #E84D1C 58%, #D62828 100%); }
+.btn.primary,
+.chip.tone-good[aria-pressed="true"],
+.seg button[aria-pressed="true"],
+.year-chip[aria-pressed="true"],
+.context-action[aria-pressed="true"] {
+  background: var(--brand-gradient);
+  border-color: transparent;
+  color: #fff;
+}
+.btn.primary:hover { background: linear-gradient(135deg, #FF941A 0%, #F05B25 58%, #E23B3B 100%); }
+.seg button[aria-pressed="true"] { box-shadow: 0 3px 9px rgba(214,40,40,.18); }
+[data-theme="dark"] .seg button[aria-pressed="true"] { color: #fff; }
+[data-theme="light"] .seg button[aria-pressed="true"] { color: #fff; }
+.year-chip[aria-pressed="true"] { box-shadow: 0 4px 12px rgba(214,40,40,.18); }
+.chip.tone-good[aria-pressed="true"] { box-shadow: 0 4px 12px rgba(214,40,40,.16); }
+
+/* Other brand gradients: borders, sliders and selected navigation share one signal. */
+.nav-tab[aria-selected="true"]::after { background: var(--brand-gradient); }
+.nav::after { background: linear-gradient(90deg, #F77F00 0 45%, #E84D1C 62%, #D62828 78%, #003049 100%); }
+input[type="range"]::-webkit-slider-runnable-track,
+input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
+.switch[aria-pressed="true"] .track { background: rgba(247,127,0,.2); border-color: var(--brand-orange); }
+.switch[aria-pressed="true"] .track i { background: var(--brand-orange); }
+
+@media (max-width: 700px) {
+  .mg-kpi { min-height: 126px; grid-template-rows: auto auto minmax(24px, auto) 22px; }
+}

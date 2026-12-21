@@ -712,7 +712,7 @@
   function mgmtDashCard(a) {
     const k = E.managementKpis(a);
     const items = k.rows.map(function (r) {
-      const col = r.status === 'good' ? 'green' : r.status === 'warn' ? 'amber' : r.status === 'bad' ? 'red' : 'dim';
+      const col = r.status === 'good' ? 'amber' : r.status === 'warn' ? 'amber' : r.status === 'bad' ? 'red' : 'dim';
       const dev = r.deviation === null ? '—' : (r.deviation > 0 ? '+' : '') + fmt(r.deviation, 1) + ' %';
       return '<button class="mgd" style="--mg:var(--' + col + ')" data-act="view" data-view="management" ' +
         'title="' + h(r.name + ' · ' + mgmtTargetText(r) + ' · ' + r.cfo) + '">' +
@@ -1598,7 +1598,7 @@
 
     /* ------------------------------------------------------------ KPI */
     const cards = k.rows.map(function (r) {
-      const col = r.status === 'good' ? 'green' : r.status === 'warn' ? 'amber' : r.status === 'bad' ? 'red' : 'dim';
+      const col = r.status === 'good' ? 'amber' : r.status === 'warn' ? 'amber' : r.status === 'bad' ? 'red' : 'dim';
       const dev = r.deviation === null ? '—' : (r.deviation > 0 ? '+' : '') + fmt(r.deviation, 1) + ' % к цели';
       return '<div class="mg-kpi ' + r.status + '">' +
         '<div class="mg-kpi-h"><span class="mg-light"></span><b>' + h(r.short) + '</b><span class="mg-cfo">' + h(r.cfo) + '</span></div>' +
