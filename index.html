@@ -266,7 +266,7 @@ table { border-collapse: collapse; width: 100%; }
   background: linear-gradient(135deg, var(--cyan), var(--teal) 45%, var(--lime));
   box-shadow: 0 10px 26px -12px color-mix(in srgb, var(--cyan) 70%, transparent);
 }
-[data-theme="light"] .btn.primary { color: #FFFDF8; background: linear-gradient(135deg, #0E8FA8, #1F7651); }
+[data-theme="light"] .btn.primary { color: #FFFDF8; background: var(--brand-gradient); }
 .btn.primary:hover { box-shadow: 0 14px 34px -12px color-mix(in srgb, var(--cyan) 85%, transparent); }
 .btn.ghost { background: transparent; }
 .btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
@@ -425,7 +425,7 @@ option { background: var(--overlay); color: var(--text); }
 .year-chip { padding: 5px 11px; border-radius: var(--r-s); font: 600 12px/1 var(--mono); border: 1px solid var(--line); color: var(--muted); background: var(--surface-2); transition: all .18s; }
 .year-chip:hover { color: var(--text); border-color: var(--brand); }
 .year-chip[aria-pressed="true"] { color: #05121A; background: linear-gradient(135deg, var(--amber), var(--lime)); border-color: transparent; }
-[data-theme="light"] .year-chip[aria-pressed="true"] { color: #fff; background: linear-gradient(135deg, #9B5600, #6C9A11); }
+[data-theme="light"] .year-chip[aria-pressed="true"] { color: #fff; background: var(--brand-gradient); }
 .gauge-wrap { display: flex; align-items: center; gap: 18px; }
 .gauge { position: relative; width: 168px; height: 168px; flex-shrink: 0; }
 .gauge-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
@@ -1338,7 +1338,7 @@ body {
 .btn { border-radius: 9px; padding: 9px 14px; background: var(--surface-2); border-color: var(--line-2); }
 .btn:hover { transform: translateY(-1px); border-color: var(--brand-orange); box-shadow: 0 8px 20px rgba(247,127,0,.13); }
 .btn.primary { color: #fff; background: var(--brand-orange); border-color: var(--brand-orange); box-shadow: 0 8px 18px rgba(247,127,0,.2); }
-.btn.primary:hover { background: #E96F00; box-shadow: 0 12px 25px rgba(247,127,0,.27); }
+.btn.primary:hover { background: var(--brand-orange); box-shadow: 0 12px 25px rgba(247,127,0,.27); }
 .btn.danger { color: var(--brand-red); border-color: rgba(214,40,40,.34); }
 .btn.ghost { background: transparent; }
 .btn.sm { border-radius: 8px; }
@@ -1627,7 +1627,7 @@ table.data tr.grand-row td, table.data tr.tot-row td { background: rgba(0,48,73,
 .mg-kpi-s .spark { display: block; width: 100%; height: 22px; }
 
 /* Positive actions use the brand gradient rather than a second green brand. */
-:root { --brand-gradient: linear-gradient(135deg, #F77F00 0%, #E84D1C 58%, #D62828 100%); }
+:root { --brand-gradient: linear-gradient(135deg, var(--brand-orange) 0%, var(--brand-red) 100%); }
 .btn.primary,
 .chip.tone-good[aria-pressed="true"],
 .seg button[aria-pressed="true"],
@@ -1637,7 +1637,7 @@ table.data tr.grand-row td, table.data tr.tot-row td { background: rgba(0,48,73,
   border-color: transparent;
   color: #fff;
 }
-.btn.primary:hover { background: linear-gradient(135deg, #FF941A 0%, #F05B25 58%, #E23B3B 100%); }
+.btn.primary:hover { background: var(--brand-gradient); }
 .seg button[aria-pressed="true"] { box-shadow: 0 3px 9px rgba(214,40,40,.18); }
 [data-theme="dark"] .seg button[aria-pressed="true"] { color: #fff; }
 [data-theme="light"] .seg button[aria-pressed="true"] { color: #fff; }
@@ -1646,7 +1646,7 @@ table.data tr.grand-row td, table.data tr.tot-row td { background: rgba(0,48,73,
 
 /* Other brand gradients: borders, sliders and selected navigation share one signal. */
 .nav-tab[aria-selected="true"]::after { background: var(--brand-gradient); }
-.nav::after { background: linear-gradient(90deg, #F77F00 0 45%, #E84D1C 62%, #D62828 78%, #003049 100%); }
+.nav::after { background: linear-gradient(90deg, var(--brand-orange), var(--brand-red)); }
 input[type="range"]::-webkit-slider-runnable-track,
 input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
 .switch[aria-pressed="true"] .track { background: rgba(247,127,0,.2); border-color: var(--brand-orange); }
@@ -1684,7 +1684,7 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
   --teal: #4AB4A4;
   --brand-orange-ink: #F77F00;
   --brand-red-ink: #F06B68;
-  --brand-gradient: linear-gradient(135deg, #B35A00 0%, #B94A1D 58%, #C2212A 100%);
+  --brand-gradient: linear-gradient(135deg, var(--brand-orange) 0%, var(--brand-red) 100%);
 }
 [data-theme="light"] {
   --green: #1F7651;
@@ -1729,7 +1729,7 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
 
 /* Hover-градиент имеет тот же контраст, что и обычный CTA. */
 .btn.primary:hover {
-  background: linear-gradient(135deg, #B85B12 0%, #C04B25 58%, #C9353A 100%);
+  background: var(--brand-gradient);
 }
 
 /* Числа в аналитических блоках выровнены по разрядам и не распадаются визуально. */
@@ -1868,7 +1868,7 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
 }
 
 /* Рельсы ползунков: единый горизонтальный градиент orange → red. */
-:root { --track-gradient: linear-gradient(90deg, #F77F00 0%, #E84D1C 54%, #D62828 100%); }
+:root { --track-gradient: linear-gradient(90deg, var(--brand-orange) 0%, var(--brand-red) 100%); }
 input[type="range"]::-webkit-slider-runnable-track,
 input[type="range"]::-moz-range-track,
 input[type="range"]::-ms-track {
@@ -1915,6 +1915,24 @@ input[type="range"]::-moz-range-progress { background: var(--track-gradient); }
 @media (max-width: 1200px) and (min-width: 901px) {
   .hero-grid { grid-template-columns: 1fr; }
   .gauge-wrap { justify-content: flex-start; margin-top: 16px; }
+}
+
+/* ------------------------------------------------------------------------
+   Brandbook lock · фирменные orange и red
+   #F77F00 и #D62828 используются без промежуточных небрендовых оттенков
+   во всех CTA, выбранных состояниях, полосках и декоративных акцентах.
+   ------------------------------------------------------------------------ */
+:root {
+  --brand-gradient: linear-gradient(135deg, var(--brand-orange) 0%, var(--brand-red) 100%);
+  --track-gradient: linear-gradient(90deg, var(--brand-orange) 0%, var(--brand-red) 100%);
+}
+
+.btn.primary:hover { background: var(--brand-gradient) !important; }
+.nav::after { background: linear-gradient(90deg, var(--brand-orange), var(--brand-red)) !important; }
+input[type="range"]::-webkit-slider-runnable-track,
+input[type="range"]::-moz-range-track,
+input[type="range"]::-ms-track {
+  background: var(--track-gradient) !important;
 }
 </style>
 </head>
@@ -4839,7 +4857,7 @@ input[type="range"]::-moz-range-progress { background: var(--track-gradient); }
   const E = root.FinEngine;
 
   /* ------------------------------------------------------------- палитра */
-  const PAL_KEYS = ['cyan', 'blue', 'green', 'lime', 'amber', 'red', 'magenta', 'violet', 'teal', 'text', 'text-2', 'muted', 'dim', 'line', 'line-2', 'surface', 'surface-3', 'ink-860', 'ink-820'];
+  const PAL_KEYS = ['cyan', 'blue', 'green', 'lime', 'amber', 'red', 'magenta', 'violet', 'teal', 'text', 'text-2', 'muted', 'dim', 'line', 'line-2', 'surface', 'surface-3', 'ink-860', 'ink-820', 'brand-orange', 'brand-red'];
   let PAL = {};
   function readPalette() {
     const cs = getComputedStyle(document.documentElement);
@@ -4859,7 +4877,7 @@ input[type="range"]::-moz-range-progress { background: var(--track-gradient); }
     cyan: '#F77F00', blue: '#003049', green: '#1F7651', lime: '#54701D', amber: '#9B5600',
     red: '#C2212A', magenta: '#A94542', violet: '#456D82', teal: '#147676',
     text: '#003049', 'text-2': '#234B61', muted: '#405E6D', dim: '#526B79',
-    line: 'rgba(0, 48, 73, .12)', 'line-2': 'rgba(0, 48, 73, .24)', surface: '#FFFFFF', 'surface-2': '#FAFAFF', 'surface-3': '#E7ECEF'
+    line: 'rgba(0, 48, 73, .12)', 'line-2': 'rgba(0, 48, 73, .24)', surface: '#FFFFFF', 'surface-2': '#FAFAFF', 'surface-3': '#E7ECEF', 'brand-orange': '#F77F00', 'brand-red': '#D62828'
   };
   PAL_LIGHT.series = [PAL_LIGHT.cyan, PAL_LIGHT.green, PAL_LIGHT.amber, PAL_LIGHT.magenta, PAL_LIGHT.blue, PAL_LIGHT.violet, PAL_LIGHT.lime, PAL_LIGHT.red];
   function withPalette(pal, fn) { const prev = PAL; PAL = pal; try { return fn(); } finally { PAL = prev; } }
@@ -5110,7 +5128,7 @@ input[type="range"]::-moz-range-progress { background: var(--track-gradient); }
     };
     const valuePath = arc(a0, a0 + (a1 - a0) * frac, R);
     let s = '<defs><linearGradient id="gg" x1="0" y1="1" x2="1" y2="0">' +
-      '<stop offset="0%" stop-color="' + PAL.red + '"/><stop offset="42%" stop-color="' + PAL.amber + '"/><stop offset="73%" stop-color="' + PAL.lime + '"/><stop offset="100%" stop-color="' + PAL.green + '"/></linearGradient>' +
+      '<stop offset="0%" stop-color="' + PAL['brand-red'] + '"/><stop offset="42%" stop-color="' + PAL['brand-orange'] + '"/><stop offset="73%" stop-color="' + PAL.lime + '"/><stop offset="100%" stop-color="' + PAL.green + '"/></linearGradient>' +
       '<filter id="gglow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter></defs>';
     // Светлая внутренняя «линза» отделяет число от шкалы и сохраняет читаемость.
     s += '<circle cx="' + cx + '" cy="' + cy + '" r="49" fill="' + PAL.surface + '" opacity=".88" stroke="' + PAL.line + '" stroke-width="1"/>';

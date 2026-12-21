@@ -6,7 +6,7 @@
   const E = root.FinEngine;
 
   /* ------------------------------------------------------------- палитра */
-  const PAL_KEYS = ['cyan', 'blue', 'green', 'lime', 'amber', 'red', 'magenta', 'violet', 'teal', 'text', 'text-2', 'muted', 'dim', 'line', 'line-2', 'surface', 'surface-3', 'ink-860', 'ink-820'];
+  const PAL_KEYS = ['cyan', 'blue', 'green', 'lime', 'amber', 'red', 'magenta', 'violet', 'teal', 'text', 'text-2', 'muted', 'dim', 'line', 'line-2', 'surface', 'surface-3', 'ink-860', 'ink-820', 'brand-orange', 'brand-red'];
   let PAL = {};
   function readPalette() {
     const cs = getComputedStyle(document.documentElement);
@@ -26,7 +26,7 @@
     cyan: '#F77F00', blue: '#003049', green: '#1F7651', lime: '#54701D', amber: '#9B5600',
     red: '#C2212A', magenta: '#A94542', violet: '#456D82', teal: '#147676',
     text: '#003049', 'text-2': '#234B61', muted: '#405E6D', dim: '#526B79',
-    line: 'rgba(0, 48, 73, .12)', 'line-2': 'rgba(0, 48, 73, .24)', surface: '#FFFFFF', 'surface-2': '#FAFAFF', 'surface-3': '#E7ECEF'
+    line: 'rgba(0, 48, 73, .12)', 'line-2': 'rgba(0, 48, 73, .24)', surface: '#FFFFFF', 'surface-2': '#FAFAFF', 'surface-3': '#E7ECEF', 'brand-orange': '#F77F00', 'brand-red': '#D62828'
   };
   PAL_LIGHT.series = [PAL_LIGHT.cyan, PAL_LIGHT.green, PAL_LIGHT.amber, PAL_LIGHT.magenta, PAL_LIGHT.blue, PAL_LIGHT.violet, PAL_LIGHT.lime, PAL_LIGHT.red];
   function withPalette(pal, fn) { const prev = PAL; PAL = pal; try { return fn(); } finally { PAL = prev; } }
@@ -277,7 +277,7 @@
     };
     const valuePath = arc(a0, a0 + (a1 - a0) * frac, R);
     let s = '<defs><linearGradient id="gg" x1="0" y1="1" x2="1" y2="0">' +
-      '<stop offset="0%" stop-color="' + PAL.red + '"/><stop offset="42%" stop-color="' + PAL.amber + '"/><stop offset="73%" stop-color="' + PAL.lime + '"/><stop offset="100%" stop-color="' + PAL.green + '"/></linearGradient>' +
+      '<stop offset="0%" stop-color="' + PAL['brand-red'] + '"/><stop offset="42%" stop-color="' + PAL['brand-orange'] + '"/><stop offset="73%" stop-color="' + PAL.lime + '"/><stop offset="100%" stop-color="' + PAL.green + '"/></linearGradient>' +
       '<filter id="gglow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter></defs>';
     // Светлая внутренняя «линза» отделяет число от шкалы и сохраняет читаемость.
     s += '<circle cx="' + cx + '" cy="' + cy + '" r="49" fill="' + PAL.surface + '" opacity=".88" stroke="' + PAL.line + '" stroke-width="1"/>';
