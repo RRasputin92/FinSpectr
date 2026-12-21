@@ -1934,6 +1934,28 @@ input[type="range"]::-moz-range-track,
 input[type="range"]::-ms-track {
   background: var(--track-gradient) !important;
 }
+
+/* Шапка: стандарт отчётности и вкладки — независимые flex-области.
+   Ряд вкладок получает остаток ширины и прокручивается внутри себя,
+   поэтому его кнопки не заходят на переключатель РСБУ/МСФО. */
+.nav { min-width: 0; }
+.standard-switch,
+.hist,
+.nav-search,
+.params-toggle,
+#themeBtn,
+.new-co-btn { flex: 0 0 auto; }
+.nav-tabs {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  isolation: isolate;
+}
+.nav-spacer { flex: 0 0 8px; min-width: 8px; }
+@media (max-width: 900px) {
+  .nav-spacer { display: none; }
+}
 </style>
 </head>
 <body>
@@ -6676,16 +6698,23 @@ input[type="range"]::-ms-track {
     $('#themeBtn').innerHTML = L.icon(S.params.theme === 'dark' ? 'sun' : 'moon', 16);
 
     // Узкая шапка прокручивает ряд вкладок, но не обрезает активную подпись.
-    // Это особенно важно для «Управление» на небольших экранах.
-    ['#navTabs', '#mobileTabs'].forEach(sel => {
+    // Положение считаем по реальным экранным координатам: offsetLeft у flex-рядов
+    // может быть относительным к другому offsetParent и оставлять кнопку наполовину.
+    const revealActiveTab = () => ['#navTabs', '#mobileTabs'].forEach(sel => {
       const row = $(sel);
       const tab = row && row.querySelector('.nav-tab[aria-selected="true"]');
-      if (!row || !tab) return;
-      const left = tab.offsetLeft;
-      const right = left + tab.offsetWidth;
-      if (left < row.scrollLeft) row.scrollLeft = Math.max(0, left - 8);
-      else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth + 8;
+      if (!row || !tab || row.clientWidth === 0) return;
+      const rr = row.getBoundingClientRect();
+      const tr = tab.getBoundingClientRect();
+      const pad = Math.min(8, row.clientWidth / 4);
+      let delta = 0;
+      if (tr.left < rr.left + pad) delta = tr.left - (rr.left + pad);
+      else if (tr.right > rr.right - pad) delta = tr.right - (rr.right - pad);
+      const max = Math.max(0, row.scrollWidth - row.clientWidth);
+      row.scrollLeft = Math.max(0, Math.min(max, row.scrollLeft + delta));
     });
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(revealActiveTab);
+    else revealActiveTab();
   }
 
   /* ============================================================== САЙДБАР */

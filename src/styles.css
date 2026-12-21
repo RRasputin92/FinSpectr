@@ -1924,3 +1924,25 @@ input[type="range"]::-moz-range-track,
 input[type="range"]::-ms-track {
   background: var(--track-gradient) !important;
 }
+
+/* Шапка: стандарт отчётности и вкладки — независимые flex-области.
+   Ряд вкладок получает остаток ширины и прокручивается внутри себя,
+   поэтому его кнопки не заходят на переключатель РСБУ/МСФО. */
+.nav { min-width: 0; }
+.standard-switch,
+.hist,
+.nav-search,
+.params-toggle,
+#themeBtn,
+.new-co-btn { flex: 0 0 auto; }
+.nav-tabs {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  isolation: isolate;
+}
+.nav-spacer { flex: 0 0 8px; min-width: 8px; }
+@media (max-width: 900px) {
+  .nav-spacer { display: none; }
+}
