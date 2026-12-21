@@ -19,11 +19,14 @@
 
   /* Светлая палитра «бумаги»: графики отчёта всегда стоят на кремовом листе,
      поэтому они не зависят от темы интерфейса (в тёмной теме подписи не читались). */
+  // Палитра аналитических графиков из brandbook: navy, paper, red и orange.
+  // Дополнительные оттенки — только для статусов и нескольких серий, чтобы
+  // графики оставались различимыми и не конкурировали с акцентным оранжевым.
   const PAL_LIGHT = {
-    cyan: '#0E8FA8', blue: '#2563EB', green: '#12864F', lime: '#6C9A11', amber: '#B5730A',
-    red: '#D62F4B', magenta: '#B93BA0', violet: '#6D48D7', teal: '#0F8C7E',
-    text: '#17202F', 'text-2': '#3A465C', muted: '#6B7688', dim: '#8C93A2',
-    line: 'rgba(30, 42, 66, .14)', 'line-2': 'rgba(30, 42, 66, .26)', surface: '#FFFDF8', 'surface-2': '#FAF6EE', 'surface-3': '#F3EDE2'
+    cyan: '#F77F00', blue: '#003049', green: '#2A7F62', lime: '#7E9B2E', amber: '#F77F00',
+    red: '#D62828', magenta: '#C65B3C', violet: '#456D82', teal: '#238B8B',
+    text: '#003049', 'text-2': '#234B61', muted: '#5E7685', dim: '#78909C',
+    line: 'rgba(0, 48, 73, .12)', 'line-2': 'rgba(0, 48, 73, .24)', surface: '#FFFFFF', 'surface-2': '#FAFAFF', 'surface-3': '#E7ECEF'
   };
   PAL_LIGHT.series = [PAL_LIGHT.cyan, PAL_LIGHT.green, PAL_LIGHT.amber, PAL_LIGHT.magenta, PAL_LIGHT.blue, PAL_LIGHT.violet, PAL_LIGHT.lime, PAL_LIGHT.red];
   function withPalette(pal, fn) { const prev = PAL; PAL = pal; try { return fn(); } finally { PAL = prev; } }

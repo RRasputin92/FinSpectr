@@ -122,12 +122,12 @@
 
   const VIEWS = [
     { id: 'dashboard', name: 'Обзор', icon: 'grid' },
-    { id: 'statements', name: 'Отчётность', icon: 'table' },
-    { id: 'standards', name: 'РСБУ / МСФО', icon: 'book' },
+    { id: 'statements', name: 'РСБУ', icon: 'table' },
+    { id: 'standards', name: 'МСФО', icon: 'book' },
     { id: 'economics', name: 'Экономика', icon: 'pulse' },
     { id: 'management', name: 'Управление', icon: 'sliders' },
-    { id: 'ratios', name: 'Коэффициенты', icon: 'chart' },
-    { id: 'risk', name: 'Риск-модели', icon: 'shield' },
+    { id: 'ratios', name: 'Показатели', icon: 'chart' },
+    { id: 'risk', name: 'Риск', icon: 'shield' },
     { id: 'report', name: 'Отчёт', icon: 'doc' },
     { id: 'assistant', name: 'Ассистент', icon: 'sparkle' }
   ];
@@ -331,7 +331,7 @@
     p.units = src.units === 'million' ? 'million' : 'thousand';
     p.fedorovaScale = src.fedorovaScale === 'percent' ? 'percent' : 'shares';
     p.density = ['compact', 'cozy', 'wide'].indexOf(src.density) >= 0 ? src.density : p.density;
-    p.theme = src.theme === 'light' ? 'light' : 'dark';
+    p.theme = src.theme === 'dark' ? 'dark' : 'light';
     if (typeof src.sparks === 'boolean') p.sparks = src.sparks;
     if (typeof src.industryNorms === 'boolean') p.industryNorms = src.industryNorms;
     if (typeof src.compareIndustry === 'boolean') p.compareIndustry = src.compareIndustry;
@@ -525,6 +525,7 @@
 
   /* ============================================================ НАВИГАЦИЯ */
   function renderNav() {
+    const standard = S.ui.standard === 'ifrs' ? 'ifrs' : 'rsbu';
     $('#navTabs').innerHTML = VIEWS.map(v => {
       const a = A();
       let cnt = '';
@@ -534,6 +535,12 @@
         L.icon(v.icon, 15) + v.name + cnt + '</button>';
     }).join('');
     $('#mobileTabs').innerHTML = VIEWS.map(v => '<button class="nav-tab" data-act="view" data-view="' + v.id + '" aria-selected="' + (S.view === v.id) + '">' + L.icon(v.icon, 14) + v.name + '</button>').join('');
+    $('#standardSwitch').innerHTML =
+      '<button class="standard-tab rsbu" data-act="standard-mode" data-s="rsbu" aria-pressed="' + (standard === 'rsbu') + '">' +
+        '<span class="standard-code">РСБУ</span><span class="standard-note">исходная отчётность</span></button>' +
+      '<span class="standard-divider" aria-hidden="true">/</span>' +
+      '<button class="standard-tab ifrs" data-act="standard-mode" data-s="ifrs" aria-pressed="' + (standard === 'ifrs') + '">' +
+        '<span class="standard-code">МСФО</span><span class="standard-note">сверка и bridge</span></button>';
     $('#themeBtn').innerHTML = L.icon(S.params.theme === 'dark' ? 'sun' : 'moon', 16);
   }
 
@@ -802,7 +809,8 @@
       '<div class="hero-actions">' +
       '<button class="btn primary" data-act="view" data-view="report">' + L.icon('doc', 15) + 'Сформировать отчёт</button>' +
       '<button class="btn" data-act="export-docx">' + L.icon('download', 15) + 'Word .docx</button>' +
-      '<button class="btn" data-act="view" data-view="statements">' + L.icon('table', 15) + 'Ввести отчётность</button>' +
+      '<button class="btn" data-act="standard-mode" data-s="rsbu">' + L.icon('table', 15) + 'Открыть РСБУ</button>' +
+      '<button class="btn ghost" data-act="standard-mode" data-s="ifrs">' + L.icon('book', 15) + 'Открыть МСФО</button>' +
       '<button class="btn ghost" data-act="drawer" data-id="' + c.id + '">' + L.icon('sliders', 15) + 'Карточка</button>' +
       '</div></div>' +
       '<div class="gauge-wrap"><div class="gauge">' + L.gauge({ value: a.ratingScore, color: P()[a.rating.color] }) +
@@ -1120,8 +1128,9 @@
         '<span class="si">' + (si < 5 ? (si + 1) : L.icon(s.icon, 12)) + '</span><span class="sn">' + h(s.name) + '</span>' +
         (s.id === 'p7' && badChecks ? '<span class="sb" title="Расхождений в последнем году: ' + badChecks + '">' + badChecks + '</span>' : '') +
         '</button>').join('') + '</nav>';
+    const rsbuHeader = '<section class="standard-hero rsbu-hero"><div class="standard-hero-copy"><div class="standard-eyebrow"><span class="source-dot"></span>РСБУ · факт</div><h1>Исходная отчётность</h1><p>Единый контур для форм бухгалтерской отчётности, контроля качества и загрузки данных. Эти строки — источник всех коэффициентов и моделей ФинСпектра.</p></div><div class="standard-hero-stats"><div><b>' + years.length + '</b><span>периода</span></div><div><b>' + a.completeness.filled + '/' + a.completeness.total + '</b><span>строк заполнено</span></div><div><b>' + (anyBad ? '!' : '✓') + '</b><span>' + (anyBad ? 'баланс требует внимания' : 'баланс сходится') + '</span></div></div></section>';
 
-    return '<div class="toolbar">' +
+    return rsbuHeader + '<div class="toolbar">' +
       '<button class="btn sm" data-act="add-year">' + L.icon('plus', 13) + 'Год</button>' +
       '<button class="btn sm" data-act="copy-year">' + L.icon('copy', 13) + 'Копировать ' + (c.years[idx] ? c.years[idx].year : '') + '</button>' +
       '<button class="btn sm" data-act="fill-prev"' + (idx === 0 ? ' disabled' : '') + ' title="' + (idx === 0 ? 'Первый год компании: предыдущего года нет' : 'Перенести незаполненные строки из ' + years[idx - 1] + ' года') + '">' + L.icon('copy', 13) + 'Дозаполнить из ' + (idx === 0 ? '—' : years[idx - 1]) + '</button>' +
@@ -1238,7 +1247,9 @@
           '<td style="font-size:11.5px;color:var(--muted);white-space:normal;line-height:1.5">' + h(x.note) + '</td></tr>';
       }).join('') + '</tbody></table></div>';
 
-    return '<div class="toolbar">' +
+    const ifrsHeader = '<section class="standard-hero ' + (std === 'ifrs' ? 'ifrs-hero' : 'rsbu-hero') + '"><div class="standard-hero-copy"><div class="standard-eyebrow"><span class="source-dot"></span>' + (std === 'ifrs' ? 'МСФО · bridge' : 'РСБУ · методическая карта') + '</div><h1>' + (std === 'ifrs' ? 'Сверка РСБУ → МСФО' : 'Карта соответствия стандартов') + '</h1><p>' + (std === 'ifrs' ? 'Представление статей МСФО из исходных строк РСБУ: прямой перенос, агрегация и места, где требуется профессиональное суждение.' : 'Проверьте, как строки РСБУ сопоставляются со статьями МСФО. Этот экран объясняет методику и не меняет исходные суммы.') + '</p></div><div class="standard-hero-stats"><div><b>' + stat.total + '</b><span>статей bridge</span></div><div><b>' + stat.direct + '</b><span>прямой перенос</span></div><div><b>' + stat.estimated + '</b><span>оценочных зон</span></div></div></section>';
+
+    return ifrsHeader + '<div class="toolbar">' +
       '<div class="seg" style="min-width:240px">' +
       E.STANDARDS.map(s => '<button data-act="std" data-s="' + s.id + '" aria-pressed="' + (std === s.id) + '">' + L.icon('book', 13) + h(s.name) + '</button>').join('') +
       '</div>' +
@@ -2590,6 +2601,30 @@
   }
 
   /* ============================================================== РЕНДЕР */
+  // Единая плашка источника данных держит в поле зрения бухгалтера главный
+  // контекст: где сейчас находимся — в исходном РСБУ или в аналитическом bridge
+  // к МСФО. Это не декоративный переключатель: он ведёт в отдельный рабочий
+  // контур и не смешивает фактические строки с оценочными поправками.
+  function workspaceContext() {
+    const c = active();
+    const standard = S.ui.standard === 'ifrs' ? 'ifrs' : 'rsbu';
+    const isIfrs = standard === 'ifrs';
+    if (!c) {
+      return '<div class="workspace-context empty-context"><span class="source-dot"></span><div><b>Рабочий контур</b><span>Добавьте компанию, чтобы начать анализ</span></div></div>';
+    }
+    const a = A();
+    const year = c.years[Math.min(S.yearIdx, c.years.length - 1)]?.year || '—';
+    const completeness = a && a.completeness ? a.completeness : null;
+    const quality = completeness
+      ? (completeness.criticalMissing.length ? 'Нужно дозаполнить ' + completeness.criticalMissing.length + ' строк' : 'Данные готовы к анализу')
+      : 'Проверка данных';
+    return '<div class="workspace-context ' + (isIfrs ? 'ifrs-context' : 'rsbu-context') + '">' +
+      '<div class="workspace-context-main"><span class="source-dot"></span><div><div class="source-kicker">Активный контур · ' + (isIfrs ? 'IFRS bridge' : 'Фактические данные') + '</div>' +
+      '<b>' + h(c.name) + '</b><span>' + (isIfrs ? 'МСФО · сверка статей и оценочных корректировок' : 'РСБУ · формы бухгалтерской отчётности') + '</span></div></div>' +
+      '<div class="workspace-context-meta"><span><small>ПЕРИОД</small><b>' + year + '</b></span><span><small>КАЧЕСТВО</small><b class="' + (completeness && completeness.criticalMissing.length ? 'quality-warn' : 'quality-ok') + '">' + h(quality) + '</b></span></div>' +
+      '<div class="workspace-context-actions"><button class="context-action" data-act="standard-mode" data-s="rsbu" aria-pressed="' + (!isIfrs) + '">РСБУ</button><button class="context-action" data-act="standard-mode" data-s="ifrs" aria-pressed="' + isIfrs + '">МСФО</button></div>' +
+      '</div>';
+  }
   let rafId = null;
   function scheduleRender() {
     if (rafId) return;
@@ -2601,7 +2636,7 @@
     gridAnchor = null;
     const el = $('#work');
     const map = { dashboard: viewDashboard, statements: viewStatements, standards: viewStandards, economics: viewEconomics, management: viewManagement, ratios: viewRatios, risk: viewRisk, report: viewReport, assistant: viewAssistant };
-    el.innerHTML = '<div class="view active" id="view-' + S.view + '">' + (map[S.view] || viewDashboard)() + '</div>';
+    el.innerHTML = workspaceContext() + '<div class="view active" id="view-' + S.view + '">' + (map[S.view] || viewDashboard)() + '</div>';
     if (S.view === 'statements') updateDeltas();
     if (S.view === 'report') { revealInit(); watchTables(); }
     if (S.view === 'assistant') asScroll();
@@ -2700,6 +2735,8 @@
   /* ================================================================ ДЕЙСТВИЯ */
   function setView(v, opts) {
     const prev = S.view;
+    if (v === 'statements') S.ui.standard = 'rsbu';
+    if (v === 'standards') S.ui.standard = 'ifrs';
     S.view = v; save();
     render({ params: false });
     $('#workRoot').scrollTop = 0;
@@ -4071,6 +4108,12 @@
       if (act !== 'report-fab') setReportMenu(false);   // любое действие меню закрывает
       switch (act) {
         case 'view': setView(t.dataset.view); break;
+        case 'standard-mode': {
+          const source = t.dataset.s === 'ifrs' ? 'ifrs' : 'rsbu';
+          S.ui.standard = source;
+          setView(source === 'ifrs' ? 'standards' : 'statements');
+          break;
+        }
         case 'report-fab': {
           const open = $('#reportFabMenu').hidden;
           setReportMenu(open);
@@ -4949,6 +4992,8 @@
     idbOpen();
     const hashView = location.hash.replace('#/', '');
     if (VIEWS.some(v => v.id === hashView)) S.view = hashView;
+    if (S.view === 'standards') S.ui.standard = 'ifrs';
+    else if (S.view === 'statements') S.ui.standard = 'rsbu';
     bind();
     render();
     document.body.classList.add('ready');
