@@ -565,7 +565,7 @@
       taxRate: 25, wacc: 18, inflation: 7.5, fixedShare: 35,
       units: 'thousand', decimals: 2, industryNorms: false, compareIndustry: true,
       weights: Object.assign({}, GROUP_WEIGHTS), norms: {}, fedorovaScale: 'shares',
-      density: 'cozy', sparks: true, theme: 'dark'
+      density: 'cozy', sparks: true, theme: 'light'
     };
   }
 

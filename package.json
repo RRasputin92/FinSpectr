@@ -14,15 +14,18 @@
     "installer": "node scripts/build-installer.mjs",
     "icon": "node scripts/make-icon.mjs",
     "start": "electron .",
-    "test": "node --test test/"
+    "test": "node --test"
   },
   "keywords": [],
   "author": "",
   "license": "Apache-2.0",
   "description": "",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "devDependencies": {
     "@electron/packager": "^20.3.0",
     "electron": "^45.5.0",
-    "puppeteer": "^24.43.1"
+    "puppeteer": "^26.3.0"
   }
 }

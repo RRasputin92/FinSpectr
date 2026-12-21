@@ -6,7 +6,7 @@
   const E = root.FinEngine;
 
   /* ------------------------------------------------------------- палитра */
-  const PAL_KEYS = ['cyan', 'blue', 'green', 'lime', 'amber', 'red', 'magenta', 'violet', 'teal', 'text', 'text-2', 'muted', 'dim', 'line', 'line-2', 'surface', 'surface-3', 'ink-860', 'ink-820'];
+  const PAL_KEYS = ['cyan', 'blue', 'green', 'lime', 'amber', 'red', 'magenta', 'violet', 'teal', 'text', 'text-2', 'muted', 'dim', 'line', 'line-2', 'surface', 'surface-3', 'ink-860', 'ink-820', 'brand-orange', 'brand-red'];
   let PAL = {};
   function readPalette() {
     const cs = getComputedStyle(document.documentElement);
@@ -19,11 +19,14 @@
 
   /* Светлая палитра «бумаги»: графики отчёта всегда стоят на кремовом листе,
      поэтому они не зависят от темы интерфейса (в тёмной теме подписи не читались). */
+  // Палитра аналитических графиков из brandbook: navy, paper, red и orange.
+  // Дополнительные оттенки — только для статусов и нескольких серий, чтобы
+  // графики оставались различимыми и не конкурировали с акцентным оранжевым.
   const PAL_LIGHT = {
-    cyan: '#0E8FA8', blue: '#2563EB', green: '#12864F', lime: '#6C9A11', amber: '#B5730A',
-    red: '#D62F4B', magenta: '#B93BA0', violet: '#6D48D7', teal: '#0F8C7E',
-    text: '#17202F', 'text-2': '#3A465C', muted: '#6B7688', dim: '#8C93A2',
-    line: 'rgba(30, 42, 66, .14)', 'line-2': 'rgba(30, 42, 66, .26)', surface: '#FFFDF8', 'surface-2': '#FAF6EE', 'surface-3': '#F3EDE2'
+    cyan: '#F77F00', blue: '#003049', green: '#1F7651', lime: '#54701D', amber: '#9B5600',
+    red: '#C2212A', magenta: '#A94542', violet: '#456D82', teal: '#147676',
+    text: '#003049', 'text-2': '#234B61', muted: '#405E6D', dim: '#526B79',
+    line: 'rgba(0, 48, 73, .12)', 'line-2': 'rgba(0, 48, 73, .24)', surface: '#FFFFFF', 'surface-2': '#FAFAFF', 'surface-3': '#E7ECEF', 'brand-orange': '#F77F00', 'brand-red': '#D62828'
   };
   PAL_LIGHT.series = [PAL_LIGHT.cyan, PAL_LIGHT.green, PAL_LIGHT.amber, PAL_LIGHT.magenta, PAL_LIGHT.blue, PAL_LIGHT.violet, PAL_LIGHT.lime, PAL_LIGHT.red];
   function withPalette(pal, fn) { const prev = PAL; PAL = pal; try { return fn(); } finally { PAL = prev; } }
@@ -264,7 +267,7 @@
 
   /* ---------------------------------------------------------------- датчик */
   function gauge(o) {
-    const S = 168, cx = S / 2, cy = S / 2, R = 66, sw = 13;
+    const S = 168, cx = S / 2, cy = S / 2, R = 64, sw = 15;
     const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
     const frac = Math.max(0, Math.min(1, o.value / 100));
     const arc = (from, to, r) => {
@@ -272,17 +275,26 @@
       const large = (to - from) > Math.PI ? 1 : 0;
       return 'M' + p0[0].toFixed(2) + ' ' + p0[1].toFixed(2) + ' A' + r + ' ' + r + ' 0 ' + large + ' 1 ' + p1[0].toFixed(2) + ' ' + p1[1].toFixed(2);
     };
+    const valuePath = arc(a0, a0 + (a1 - a0) * frac, R);
     let s = '<defs><linearGradient id="gg" x1="0" y1="1" x2="1" y2="0">' +
-      '<stop offset="0%" stop-color="' + PAL.red + '"/><stop offset="45%" stop-color="' + PAL.amber + '"/><stop offset="75%" stop-color="' + PAL.lime + '"/><stop offset="100%" stop-color="' + PAL.green + '"/></linearGradient>' +
-      '<filter id="gglow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>';
+      '<stop offset="0%" stop-color="' + PAL['brand-red'] + '"/><stop offset="42%" stop-color="' + PAL['brand-orange'] + '"/><stop offset="73%" stop-color="' + PAL.lime + '"/><stop offset="100%" stop-color="' + PAL.green + '"/></linearGradient>' +
+      '<filter id="gglow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter></defs>';
+    // Светлая внутренняя «линза» отделяет число от шкалы и сохраняет читаемость.
+    s += '<circle cx="' + cx + '" cy="' + cy + '" r="49" fill="' + PAL.surface + '" opacity=".88" stroke="' + PAL.line + '" stroke-width="1"/>';
     s += '<path d="' + arc(a0, a1, R) + '" fill="none" stroke="' + PAL['surface-3'] + '" stroke-width="' + sw + '" stroke-linecap="round"/>';
-    s += '<path d="' + arc(a0, a0 + (a1 - a0) * frac, R) + '" fill="none" stroke="url(#gg)" stroke-width="' + sw + '" stroke-linecap="round" filter="url(#gglow)"/>';
+    if (frac > 0) {
+      s += '<path d="' + valuePath + '" fill="none" stroke="url(#gg)" stroke-width="' + (sw + 8) + '" stroke-linecap="round" opacity=".18" filter="url(#gglow)"/>';
+      s += '<path d="' + valuePath + '" fill="none" stroke="url(#gg)" stroke-width="' + sw + '" stroke-linecap="round"/>';
+    }
     for (let i = 0; i <= 10; i++) {
-      const a = a0 + (a1 - a0) * i / 10, r0 = R - sw / 2 - 4, r1 = r0 - (i % 5 === 0 ? 7 : 4);
-      s += '<line x1="' + (cx + Math.cos(a) * r0).toFixed(1) + '" y1="' + (cy + Math.sin(a) * r0).toFixed(1) + '" x2="' + (cx + Math.cos(a) * r1).toFixed(1) + '" y2="' + (cy + Math.sin(a) * r1).toFixed(1) + '" stroke="' + PAL.line + '" stroke-width="1.2"/>';
+      const a = a0 + (a1 - a0) * i / 10, r0 = R - sw / 2 - 5, r1 = r0 - (i % 5 === 0 ? 7 : 4);
+      s += '<line x1="' + (cx + Math.cos(a) * r0).toFixed(1) + '" y1="' + (cy + Math.sin(a) * r0).toFixed(1) + '" x2="' + (cx + Math.cos(a) * r1).toFixed(1) + '" y2="' + (cy + Math.sin(a) * r1).toFixed(1) + '" stroke="' + PAL.line + '" stroke-width="1.2" stroke-linecap="round"/>';
     }
     const a = a0 + (a1 - a0) * frac;
-    s += '<circle cx="' + (cx + Math.cos(a) * R).toFixed(1) + '" cy="' + (cy + Math.sin(a) * R).toFixed(1) + '" r="5.5" fill="' + PAL['ink-860'] + '" stroke="' + o.color + '" stroke-width="3"/>';
+    const dx = (cx + Math.cos(a) * R).toFixed(1), dy = (cy + Math.sin(a) * R).toFixed(1);
+    s += '<circle cx="' + dx + '" cy="' + dy + '" r="8.5" fill="' + o.color + '" opacity=".18"/>';
+    s += '<circle cx="' + dx + '" cy="' + dy + '" r="6" fill="' + PAL.surface + '" stroke="' + o.color + '" stroke-width="3"/>';
+    s += '<circle cx="' + dx + '" cy="' + dy + '" r="2.5" fill="' + o.color + '"/>';
     return '<svg viewBox="0 0 ' + S + ' ' + S + '" width="100%" height="100%" style="font-family:ui-monospace,Menlo,monospace">' + s + '</svg>';
   }
 
@@ -445,7 +457,7 @@
       r.forEach(function (cell, ci) {
         const c = typeof cell === 'object' && cell !== null ? cell : { t: cell };
         const head = ri === 0;
-        if (!c.color && c.tone) c.color = { good: '12864F', warn: 'A66A05', bad: 'C42B45' }[c.tone];
+        if (!c.color && c.tone) c.color = { good: '1F7651', warn: '9B5600', bad: 'C2212A' }[c.tone];
         x += '<w:tc><w:tcPr><w:tcW w:w="' + widths[ci] + '" w:type="dxa"/>' +
           (head ? '<w:shd w:val="clear" w:fill="E9E1D2"/>' : (c.fill ? '<w:shd w:val="clear" w:fill="' + c.fill + '"/>' : '')) +
           '<w:vAlign w:val="center"/></w:tcPr>' +
@@ -530,10 +542,10 @@
       out += wPara('Интегральный рейтинг: ' + b.score + ' / 100 · ' + (b.rating || '') + (p ? ' · КЛАСС ПРЕДВАРИТЕЛЬНЫЙ' : '') +
         (b.band ? ' · ' + b.band : ''),
         { size: 22, b: true, before: 140, indent: 120, after: p ? 60 : 160,
-          color: p ? '8A5A05' : '1A2130', shade: p ? 'FBF4E6' : 'F3EDE1', border: p ? 'B5730A' : '1A2130' });
+          color: p ? '9B5600' : '1A2130', shade: p ? 'FBF4E6' : 'F3EDE1', border: p ? '9B5600' : '1A2130' });
       if (p && b.base) {
         out += wPara('База рейтинга: ' + b.base + '. Подробности — в разделе «Полнота и ограничения».',
-          { size: 18, color: '8A5A05', indent: 120, after: 160 });
+          { size: 18, color: '9B5600', indent: 120, after: 160 });
       }
     }
     // Сценарий «что если» — отдельной плашкой на титуле: документ с прогнозными
@@ -542,9 +554,9 @@
       const fact = !!b.scenarioByFact;
       out += wPara(b.scenario, {
         size: 19, b: true, before: 90, indent: 120, after: 140,
-        color: fact ? '12864F' : '8A5A05',
+        color: fact ? '1F7651' : '9B5600',
         shade: fact ? 'EDF7F0' : 'FBF4E6',
-        border: fact ? '12864F' : 'B5730A'
+        border: fact ? '1F7651' : '9B5600'
       });
     }
     return out;
@@ -565,7 +577,7 @@
       else if (b.type === 'h3') body += wPara(b.text, { size: 22, b: true, before: 180, after: 80 });
       else if (b.type === 'p') body += wPara(b.text, { size: 21, after: 120, align: b.align });
       else if (b.type === 'small') body += wPara(b.text, { size: 17, color: '5A6472', after: 100 });
-      else if (b.type === 'callout') body += wPara(b.text, { size: 21, shade: b.tone === 'bad' ? 'FCEEF0' : b.tone === 'good' ? 'EDF7F0' : 'FBF4E6', border: b.tone === 'bad' ? 'C42B45' : b.tone === 'good' ? '12864F' : 'B5730A', indent: 120, after: 160 });
+      else if (b.type === 'callout') body += wPara(b.text, { size: 21, shade: b.tone === 'bad' ? 'FCEEF0' : b.tone === 'good' ? 'EDF7F0' : 'FBF4E6', border: b.tone === 'bad' ? 'C2212A' : b.tone === 'good' ? '1F7651' : '9B5600', indent: 120, after: 160 });
       else if (b.type === 'list') b.items.forEach(it => { body += wPara([{ t: '• ', b: true }, { t: it }], { size: 21, indent: 200, after: 80 }); });
       else if (b.type === 'table') body += wTable(b.rows, { widths: b.widths });
       else if (b.type === 'title') {
