@@ -660,7 +660,7 @@
       slider('inflation', 'Инфляция (ИПЦ)', p.inflation, 0, 25, 0.5, ' %') +
       slider('fixedShare', 'Доля постоянных затрат', p.fixedShare, 0, 90, 1, ' %') +
       '<div class="ctrl"><label>Фёдорова · доля долга в модели</label><select data-param="fedorovaScale">' +
-      [['shares', 'в долях (0…1) — классическая запись'], ['percent', 'в процентах (×100) — чувствительнее']].map(o => '<option value="' + o[0] + '"' + (p.fedorovaScale === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>' +
+      [['shares', 'Доли (0…1) — классика'], ['percent', 'Проценты (×100) — чувствительно']].map(o => '<option value="' + o[0] + '"' + (p.fedorovaScale === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div>' +
       '</div>' +
 
       '<div class="pblock"><div class="pt">' + L.icon('dice', 12) + ' Сценарий «что если»</div>' +

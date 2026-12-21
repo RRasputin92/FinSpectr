@@ -1811,3 +1811,98 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
     margin: 7px 2px;
   }
 }
+
+/* ------------------------------------------------------------------------
+   Финальная полировка читаемости и адаптива
+   ------------------------------------------------------------------------ */
+
+/* В светлой теме hero остаётся светлым, но его служебные подписи не теряются. */
+[data-theme="light"] .hero {
+  background: linear-gradient(135deg, #FAFAFF 0%, #E7ECEF 64%, #FFF7EA 100%);
+}
+[data-theme="light"] .hero h1 .form { color: var(--dim); }
+[data-theme="light"] .hero-meta { color: var(--muted); }
+[data-theme="light"] .hero-meta b { color: var(--brand-navy); }
+[data-theme="light"] .year-chip {
+  color: var(--text-2);
+  background: rgba(0,48,73,.055);
+  border-color: rgba(0,48,73,.18);
+}
+[data-theme="light"] .gauge-side .verdict {
+  background: rgba(255,255,255,.78);
+  border-color: rgba(0,48,73,.16);
+}
+[data-theme="light"] .gauge-side .verdict .k { color: var(--dim); }
+[data-theme="light"] .gauge-side .verdict .v { color: var(--brand-navy); }
+.hero-grid,
+.hero-grid > *,
+.hero-meta { min-width: 0; }
+.hero-meta span { overflow-wrap: anywhere; }
+
+/* Все интерактивные акценты — оранжево-красные, без зелёных кнопок.
+   Повышенная специфичность перекрывает старое светлое правило CTA. */
+[data-theme="light"] .btn.primary,
+[data-theme="dark"] .btn.primary,
+[data-theme="light"] .year-chip[aria-pressed="true"],
+[data-theme="dark"] .year-chip[aria-pressed="true"] {
+  background: var(--brand-gradient) !important;
+  border-color: transparent !important;
+  color: #fff !important;
+}
+.switch[aria-pressed="true"] .track {
+  background: rgba(247,127,0,.18) !important;
+  border-color: var(--brand-orange) !important;
+}
+.switch[aria-pressed="true"] .track i {
+  background: var(--brand-orange) !important;
+}
+
+/* Рельсы ползунков: единый горизонтальный градиент orange → red. */
+:root { --track-gradient: linear-gradient(90deg, #F77F00 0%, #E84D1C 54%, #D62828 100%); }
+input[type="range"]::-webkit-slider-runnable-track,
+input[type="range"]::-moz-range-track,
+input[type="range"]::-ms-track {
+  background: var(--track-gradient) !important;
+}
+input[type="range"]::-moz-range-progress { background: var(--track-gradient); }
+
+/* Формы РСБУ: подпись никогда не выходит за границы боковой навигации. */
+.stmt-nav,
+.stmt-item { min-width: 0; max-width: 100%; }
+.stmt-item .sn {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal !important;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  text-overflow: clip;
+}
+@media (max-width: 900px) {
+  .stmt-item {
+    width: min(82vw, 320px);
+    max-width: min(82vw, 320px);
+  }
+  .stmt-item .sn { display: block; }
+}
+
+/* Датчик рейтинга: аккуратная линза, мягкое свечение и читаемый маркер,
+   вместо тяжёлого размытия по всей шкале. */
+.gauge { isolation: isolate; }
+.gauge svg { position: relative; z-index: 1; overflow: visible; }
+.gauge-center { z-index: 2; pointer-events: none; }
+.gauge-score {
+  font-weight: 800;
+  text-shadow: 0 1px 0 rgba(255,255,255,.42);
+}
+.gauge-label {
+  font-weight: 700;
+  letter-spacing: .1em;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+}
+@media (max-width: 1200px) and (min-width: 901px) {
+  .hero-grid { grid-template-columns: 1fr; }
+  .gauge-wrap { justify-content: flex-start; margin-top: 16px; }
+}

@@ -267,7 +267,7 @@
 
   /* ---------------------------------------------------------------- датчик */
   function gauge(o) {
-    const S = 168, cx = S / 2, cy = S / 2, R = 66, sw = 13;
+    const S = 168, cx = S / 2, cy = S / 2, R = 64, sw = 15;
     const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25;
     const frac = Math.max(0, Math.min(1, o.value / 100));
     const arc = (from, to, r) => {
@@ -275,17 +275,26 @@
       const large = (to - from) > Math.PI ? 1 : 0;
       return 'M' + p0[0].toFixed(2) + ' ' + p0[1].toFixed(2) + ' A' + r + ' ' + r + ' 0 ' + large + ' 1 ' + p1[0].toFixed(2) + ' ' + p1[1].toFixed(2);
     };
+    const valuePath = arc(a0, a0 + (a1 - a0) * frac, R);
     let s = '<defs><linearGradient id="gg" x1="0" y1="1" x2="1" y2="0">' +
-      '<stop offset="0%" stop-color="' + PAL.red + '"/><stop offset="45%" stop-color="' + PAL.amber + '"/><stop offset="75%" stop-color="' + PAL.lime + '"/><stop offset="100%" stop-color="' + PAL.green + '"/></linearGradient>' +
-      '<filter id="gglow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>';
+      '<stop offset="0%" stop-color="' + PAL.red + '"/><stop offset="42%" stop-color="' + PAL.amber + '"/><stop offset="73%" stop-color="' + PAL.lime + '"/><stop offset="100%" stop-color="' + PAL.green + '"/></linearGradient>' +
+      '<filter id="gglow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.4"/></filter></defs>';
+    // Светлая внутренняя «линза» отделяет число от шкалы и сохраняет читаемость.
+    s += '<circle cx="' + cx + '" cy="' + cy + '" r="49" fill="' + PAL.surface + '" opacity=".88" stroke="' + PAL.line + '" stroke-width="1"/>';
     s += '<path d="' + arc(a0, a1, R) + '" fill="none" stroke="' + PAL['surface-3'] + '" stroke-width="' + sw + '" stroke-linecap="round"/>';
-    s += '<path d="' + arc(a0, a0 + (a1 - a0) * frac, R) + '" fill="none" stroke="url(#gg)" stroke-width="' + sw + '" stroke-linecap="round" filter="url(#gglow)"/>';
+    if (frac > 0) {
+      s += '<path d="' + valuePath + '" fill="none" stroke="url(#gg)" stroke-width="' + (sw + 8) + '" stroke-linecap="round" opacity=".18" filter="url(#gglow)"/>';
+      s += '<path d="' + valuePath + '" fill="none" stroke="url(#gg)" stroke-width="' + sw + '" stroke-linecap="round"/>';
+    }
     for (let i = 0; i <= 10; i++) {
-      const a = a0 + (a1 - a0) * i / 10, r0 = R - sw / 2 - 4, r1 = r0 - (i % 5 === 0 ? 7 : 4);
-      s += '<line x1="' + (cx + Math.cos(a) * r0).toFixed(1) + '" y1="' + (cy + Math.sin(a) * r0).toFixed(1) + '" x2="' + (cx + Math.cos(a) * r1).toFixed(1) + '" y2="' + (cy + Math.sin(a) * r1).toFixed(1) + '" stroke="' + PAL.line + '" stroke-width="1.2"/>';
+      const a = a0 + (a1 - a0) * i / 10, r0 = R - sw / 2 - 5, r1 = r0 - (i % 5 === 0 ? 7 : 4);
+      s += '<line x1="' + (cx + Math.cos(a) * r0).toFixed(1) + '" y1="' + (cy + Math.sin(a) * r0).toFixed(1) + '" x2="' + (cx + Math.cos(a) * r1).toFixed(1) + '" y2="' + (cy + Math.sin(a) * r1).toFixed(1) + '" stroke="' + PAL.line + '" stroke-width="1.2" stroke-linecap="round"/>';
     }
     const a = a0 + (a1 - a0) * frac;
-    s += '<circle cx="' + (cx + Math.cos(a) * R).toFixed(1) + '" cy="' + (cy + Math.sin(a) * R).toFixed(1) + '" r="5.5" fill="' + PAL['ink-860'] + '" stroke="' + o.color + '" stroke-width="3"/>';
+    const dx = (cx + Math.cos(a) * R).toFixed(1), dy = (cy + Math.sin(a) * R).toFixed(1);
+    s += '<circle cx="' + dx + '" cy="' + dy + '" r="8.5" fill="' + o.color + '" opacity=".18"/>';
+    s += '<circle cx="' + dx + '" cy="' + dy + '" r="6" fill="' + PAL.surface + '" stroke="' + o.color + '" stroke-width="3"/>';
+    s += '<circle cx="' + dx + '" cy="' + dy + '" r="2.5" fill="' + o.color + '"/>';
     return '<svg viewBox="0 0 ' + S + ' ' + S + '" width="100%" height="100%" style="font-family:ui-monospace,Menlo,monospace">' + s + '</svg>';
   }
 
