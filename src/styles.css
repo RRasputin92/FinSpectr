@@ -1645,3 +1645,17 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
 @media (max-width: 700px) {
   .mg-kpi { min-height: 126px; grid-template-rows: auto auto minmax(24px, auto) 22px; }
 }
+
+/* Навигационные вкладки не должны сжимать подпись до обрезанного слова.
+   Если шапке не хватает места, прокручивается ряд, а не содержимое кнопки. */
+.nav-tabs .nav-tab,
+.mobile-tabs .nav-tab {
+  flex: 0 0 auto;
+  min-width: max-content;
+  max-width: none;
+  overflow: visible;
+}
+.nav-tabs,
+.mobile-tabs {
+  scroll-padding-inline: 8px;
+}

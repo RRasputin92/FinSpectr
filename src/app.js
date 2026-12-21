@@ -542,6 +542,18 @@
       '<button class="standard-tab ifrs" data-act="standard-mode" data-s="ifrs" aria-pressed="' + (standard === 'ifrs') + '">' +
         '<span class="standard-code">МСФО</span><span class="standard-note">сверка и bridge</span></button>';
     $('#themeBtn').innerHTML = L.icon(S.params.theme === 'dark' ? 'sun' : 'moon', 16);
+
+    // Узкая шапка прокручивает ряд вкладок, но не обрезает активную подпись.
+    // Это особенно важно для «Управление» на небольших экранах.
+    ['#navTabs', '#mobileTabs'].forEach(sel => {
+      const row = $(sel);
+      const tab = row && row.querySelector('.nav-tab[aria-selected="true"]');
+      if (!row || !tab) return;
+      const left = tab.offsetLeft;
+      const right = left + tab.offsetWidth;
+      if (left < row.scrollLeft) row.scrollLeft = Math.max(0, left - 8);
+      else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth + 8;
+    });
   }
 
   /* ============================================================== САЙДБАР */
