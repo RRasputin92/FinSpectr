@@ -23,9 +23,9 @@
   // Дополнительные оттенки — только для статусов и нескольких серий, чтобы
   // графики оставались различимыми и не конкурировали с акцентным оранжевым.
   const PAL_LIGHT = {
-    cyan: '#F77F00', blue: '#003049', green: '#2A7F62', lime: '#7E9B2E', amber: '#F77F00',
-    red: '#D62828', magenta: '#C65B3C', violet: '#456D82', teal: '#238B8B',
-    text: '#003049', 'text-2': '#234B61', muted: '#5E7685', dim: '#78909C',
+    cyan: '#F77F00', blue: '#003049', green: '#1F7651', lime: '#54701D', amber: '#9B5600',
+    red: '#C2212A', magenta: '#A94542', violet: '#456D82', teal: '#147676',
+    text: '#003049', 'text-2': '#234B61', muted: '#405E6D', dim: '#526B79',
     line: 'rgba(0, 48, 73, .12)', 'line-2': 'rgba(0, 48, 73, .24)', surface: '#FFFFFF', 'surface-2': '#FAFAFF', 'surface-3': '#E7ECEF'
   };
   PAL_LIGHT.series = [PAL_LIGHT.cyan, PAL_LIGHT.green, PAL_LIGHT.amber, PAL_LIGHT.magenta, PAL_LIGHT.blue, PAL_LIGHT.violet, PAL_LIGHT.lime, PAL_LIGHT.red];
@@ -448,7 +448,7 @@
       r.forEach(function (cell, ci) {
         const c = typeof cell === 'object' && cell !== null ? cell : { t: cell };
         const head = ri === 0;
-        if (!c.color && c.tone) c.color = { good: '12864F', warn: 'A66A05', bad: 'C42B45' }[c.tone];
+        if (!c.color && c.tone) c.color = { good: '1F7651', warn: '9B5600', bad: 'C2212A' }[c.tone];
         x += '<w:tc><w:tcPr><w:tcW w:w="' + widths[ci] + '" w:type="dxa"/>' +
           (head ? '<w:shd w:val="clear" w:fill="E9E1D2"/>' : (c.fill ? '<w:shd w:val="clear" w:fill="' + c.fill + '"/>' : '')) +
           '<w:vAlign w:val="center"/></w:tcPr>' +
@@ -533,10 +533,10 @@
       out += wPara('Интегральный рейтинг: ' + b.score + ' / 100 · ' + (b.rating || '') + (p ? ' · КЛАСС ПРЕДВАРИТЕЛЬНЫЙ' : '') +
         (b.band ? ' · ' + b.band : ''),
         { size: 22, b: true, before: 140, indent: 120, after: p ? 60 : 160,
-          color: p ? '8A5A05' : '1A2130', shade: p ? 'FBF4E6' : 'F3EDE1', border: p ? 'B5730A' : '1A2130' });
+          color: p ? '9B5600' : '1A2130', shade: p ? 'FBF4E6' : 'F3EDE1', border: p ? '9B5600' : '1A2130' });
       if (p && b.base) {
         out += wPara('База рейтинга: ' + b.base + '. Подробности — в разделе «Полнота и ограничения».',
-          { size: 18, color: '8A5A05', indent: 120, after: 160 });
+          { size: 18, color: '9B5600', indent: 120, after: 160 });
       }
     }
     // Сценарий «что если» — отдельной плашкой на титуле: документ с прогнозными
@@ -545,9 +545,9 @@
       const fact = !!b.scenarioByFact;
       out += wPara(b.scenario, {
         size: 19, b: true, before: 90, indent: 120, after: 140,
-        color: fact ? '12864F' : '8A5A05',
+        color: fact ? '1F7651' : '9B5600',
         shade: fact ? 'EDF7F0' : 'FBF4E6',
-        border: fact ? '12864F' : 'B5730A'
+        border: fact ? '1F7651' : '9B5600'
       });
     }
     return out;
@@ -568,7 +568,7 @@
       else if (b.type === 'h3') body += wPara(b.text, { size: 22, b: true, before: 180, after: 80 });
       else if (b.type === 'p') body += wPara(b.text, { size: 21, after: 120, align: b.align });
       else if (b.type === 'small') body += wPara(b.text, { size: 17, color: '5A6472', after: 100 });
-      else if (b.type === 'callout') body += wPara(b.text, { size: 21, shade: b.tone === 'bad' ? 'FCEEF0' : b.tone === 'good' ? 'EDF7F0' : 'FBF4E6', border: b.tone === 'bad' ? 'C42B45' : b.tone === 'good' ? '12864F' : 'B5730A', indent: 120, after: 160 });
+      else if (b.type === 'callout') body += wPara(b.text, { size: 21, shade: b.tone === 'bad' ? 'FCEEF0' : b.tone === 'good' ? 'EDF7F0' : 'FBF4E6', border: b.tone === 'bad' ? 'C2212A' : b.tone === 'good' ? '1F7651' : '9B5600', indent: 120, after: 160 });
       else if (b.type === 'list') b.items.forEach(it => { body += wPara([{ t: '• ', b: true }, { t: it }], { size: 21, indent: 200, after: 80 }); });
       else if (b.type === 'table') body += wTable(b.rows, { widths: b.widths });
       else if (b.type === 'title') {

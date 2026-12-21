@@ -100,9 +100,9 @@
   --line-2: rgba(30, 42, 66, .26);
   --cyan: #0E8FA8;
   --blue: #2563EB;
-  --green: #12864F;
+  --green: #1F7651;
   --lime: #6C9A11;
-  --amber: #B5730A;
+  --amber: #9B5600;
   --red: #D62F4B;
   --magenta: #B93BA0;
   --violet: #6D48D7;
@@ -266,7 +266,7 @@ table { border-collapse: collapse; width: 100%; }
   background: linear-gradient(135deg, var(--cyan), var(--teal) 45%, var(--lime));
   box-shadow: 0 10px 26px -12px color-mix(in srgb, var(--cyan) 70%, transparent);
 }
-[data-theme="light"] .btn.primary { color: #FFFDF8; background: linear-gradient(135deg, #0E8FA8, #12864F); }
+[data-theme="light"] .btn.primary { color: #FFFDF8; background: linear-gradient(135deg, #0E8FA8, #1F7651); }
 .btn.primary:hover { box-shadow: 0 14px 34px -12px color-mix(in srgb, var(--cyan) 85%, transparent); }
 .btn.ghost { background: transparent; }
 .btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
@@ -425,7 +425,7 @@ option { background: var(--overlay); color: var(--text); }
 .year-chip { padding: 5px 11px; border-radius: var(--r-s); font: 600 12px/1 var(--mono); border: 1px solid var(--line); color: var(--muted); background: var(--surface-2); transition: all .18s; }
 .year-chip:hover { color: var(--text); border-color: var(--brand); }
 .year-chip[aria-pressed="true"] { color: #05121A; background: linear-gradient(135deg, var(--amber), var(--lime)); border-color: transparent; }
-[data-theme="light"] .year-chip[aria-pressed="true"] { color: #fff; background: linear-gradient(135deg, #B5730A, #6C9A11); }
+[data-theme="light"] .year-chip[aria-pressed="true"] { color: #fff; background: linear-gradient(135deg, #9B5600, #6C9A11); }
 .gauge-wrap { display: flex; align-items: center; gap: 18px; }
 .gauge { position: relative; width: 168px; height: 168px; flex-shrink: 0; }
 .gauge-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
@@ -646,10 +646,10 @@ input.cell.sel { border-color: color-mix(in srgb, var(--brand) 45%, transparent)
 .paper td { padding: 5px 8px; border: 1px solid #DED6C4; text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .paper th:first-child, .paper td:first-child { text-align: left; font-family: var(--sans); }
 .paper tr.p-total td { font-weight: 700; background: #F2EADB; }
-.paper .p-good { color: #12864F; } .paper .p-warn { color: #A66A05; } .paper .p-bad { color: #C42B45; font-weight: 650; }
-.paper .p-callout { border-left: 4px solid #B5730A; background: #FBF4E6; padding: 12px 15px; margin: 12px 0; border-radius: 0 var(--r-s) var(--r-s) 0; }
-.paper .p-callout.good { border-color: #12864F; background: #EDF7F0; }
-.paper .p-callout.bad { border-color: #C42B45; background: #FCEEF0; }
+.paper .p-good { color: #1F7651; } .paper .p-warn { color: #9B5600; } .paper .p-bad { color: #C2212A; font-weight: 650; }
+.paper .p-callout { border-left: 4px solid #9B5600; background: #FBF4E6; padding: 12px 15px; margin: 12px 0; border-radius: 0 var(--r-s) var(--r-s) 0; }
+.paper .p-callout.good { border-color: #1F7651; background: #EDF7F0; }
+.paper .p-callout.bad { border-color: #C2212A; background: #FCEEF0; }
 .paper .p-sign { display: flex; justify-content: space-between; margin-top: 34px; padding-top: 16px; border-top: 1px solid #D8CFBC; font-family: var(--sans); font-size: 11.5px; color: #55606F; }
 /* Содержание отчёта — только на экране: печатная вёрстка считалась без него. */
 .paper .p-toc { columns: 2; column-gap: 28px; font-family: var(--sans); font-size: 12px; margin: 4px 0 22px; padding-bottom: 14px; border-bottom: 1px solid #D8CFBC; }
@@ -1668,6 +1668,82 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
 .nav-tabs,
 .mobile-tabs {
   scroll-padding-inline: 8px;
+}
+
+/* ------------------------------------------------------------------------
+   Контрастный слой · статусные цвета и текст
+   Семантические цвета остаются в фирменной оранжево-красно-синей гамме,
+   но их оттенок меняется по теме так, чтобы подписи и числа не терялись
+   ни на тёмной, ни на светлой поверхности.
+   ------------------------------------------------------------------------ */
+:root {
+  --green: #4FAF86;
+  --lime: #B8CB5E;
+  --red: #F06B68;
+  --magenta: #E88660;
+  --teal: #4AB4A4;
+  --brand-orange-ink: #F77F00;
+  --brand-red-ink: #F06B68;
+  --brand-gradient: linear-gradient(135deg, #B35A00 0%, #B94A1D 58%, #C2212A 100%);
+}
+[data-theme="light"] {
+  --green: #1F7651;
+  --lime: #54701D;
+  --amber: #9B5600;
+  --red: #C2212A;
+  --magenta: #A94542;
+  --teal: #147676;
+  --muted: #405E6D;
+  --dim: #526B79;
+  --brand-orange-ink: #9B5600;
+  --brand-red-ink: #C2212A;
+}
+
+/* Акцентные подписи используют отдельный, контрастный оттенок; заливки
+   и декоративные полосы при этом сохраняют точные цвета брендбука. */
+.brand-name span,
+.standard-tab.rsbu .standard-code,
+.nav-tab .cnt,
+.icon-btn:hover,
+.side-title h2::before,
+.workspace-context-meta .quality-warn,
+.eyebrow,
+.standard-eyebrow {
+  color: var(--brand-orange-ink);
+}
+.source-kicker { color: var(--brand-orange-ink) !important; }
+.ifrs-context .source-kicker,
+.ifrs-hero .standard-eyebrow,
+.standard-tab.ifrs .standard-code { color: var(--brand-red-ink) !important; }
+.st-warn,
+.cell-warn { color: var(--amber) !important; }
+
+/* На ярком предупреждающем фоне цвет текста выбирается отдельно для темы. */
+.chip.tone-warn[aria-pressed="true"] {
+  background: var(--amber);
+  color: #fff;
+  border-color: transparent;
+}
+[data-theme="dark"] .chip.tone-warn[aria-pressed="true"] { color: #001722; }
+.stmt-item[aria-current="true"] .si { color: var(--brand-navy); }
+
+/* Hover-градиент имеет тот же контраст, что и обычный CTA. */
+.btn.primary:hover {
+  background: linear-gradient(135deg, #B85B12 0%, #C04B25 58%, #C9353A 100%);
+}
+
+/* Числа в аналитических блоках выровнены по разрядам и не распадаются визуально. */
+.kpi-v,
+.gauge-score,
+.standard-hero-stats b,
+.workspace-context-meta b,
+.mg-kpi-v,
+.mg-roe b,
+.mg-lever-k b,
+.sens-tor-v b,
+.wf-v,
+.num {
+  font-variant-numeric: tabular-nums;
 }
 </style>
 </head>
@@ -4609,9 +4685,9 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
   // Дополнительные оттенки — только для статусов и нескольких серий, чтобы
   // графики оставались различимыми и не конкурировали с акцентным оранжевым.
   const PAL_LIGHT = {
-    cyan: '#F77F00', blue: '#003049', green: '#2A7F62', lime: '#7E9B2E', amber: '#F77F00',
-    red: '#D62828', magenta: '#C65B3C', violet: '#456D82', teal: '#238B8B',
-    text: '#003049', 'text-2': '#234B61', muted: '#5E7685', dim: '#78909C',
+    cyan: '#F77F00', blue: '#003049', green: '#1F7651', lime: '#54701D', amber: '#9B5600',
+    red: '#C2212A', magenta: '#A94542', violet: '#456D82', teal: '#147676',
+    text: '#003049', 'text-2': '#234B61', muted: '#405E6D', dim: '#526B79',
     line: 'rgba(0, 48, 73, .12)', 'line-2': 'rgba(0, 48, 73, .24)', surface: '#FFFFFF', 'surface-2': '#FAFAFF', 'surface-3': '#E7ECEF'
   };
   PAL_LIGHT.series = [PAL_LIGHT.cyan, PAL_LIGHT.green, PAL_LIGHT.amber, PAL_LIGHT.magenta, PAL_LIGHT.blue, PAL_LIGHT.violet, PAL_LIGHT.lime, PAL_LIGHT.red];
@@ -5034,7 +5110,7 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
       r.forEach(function (cell, ci) {
         const c = typeof cell === 'object' && cell !== null ? cell : { t: cell };
         const head = ri === 0;
-        if (!c.color && c.tone) c.color = { good: '12864F', warn: 'A66A05', bad: 'C42B45' }[c.tone];
+        if (!c.color && c.tone) c.color = { good: '1F7651', warn: '9B5600', bad: 'C2212A' }[c.tone];
         x += '<w:tc><w:tcPr><w:tcW w:w="' + widths[ci] + '" w:type="dxa"/>' +
           (head ? '<w:shd w:val="clear" w:fill="E9E1D2"/>' : (c.fill ? '<w:shd w:val="clear" w:fill="' + c.fill + '"/>' : '')) +
           '<w:vAlign w:val="center"/></w:tcPr>' +
@@ -5119,10 +5195,10 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
       out += wPara('Интегральный рейтинг: ' + b.score + ' / 100 · ' + (b.rating || '') + (p ? ' · КЛАСС ПРЕДВАРИТЕЛЬНЫЙ' : '') +
         (b.band ? ' · ' + b.band : ''),
         { size: 22, b: true, before: 140, indent: 120, after: p ? 60 : 160,
-          color: p ? '8A5A05' : '1A2130', shade: p ? 'FBF4E6' : 'F3EDE1', border: p ? 'B5730A' : '1A2130' });
+          color: p ? '9B5600' : '1A2130', shade: p ? 'FBF4E6' : 'F3EDE1', border: p ? '9B5600' : '1A2130' });
       if (p && b.base) {
         out += wPara('База рейтинга: ' + b.base + '. Подробности — в разделе «Полнота и ограничения».',
-          { size: 18, color: '8A5A05', indent: 120, after: 160 });
+          { size: 18, color: '9B5600', indent: 120, after: 160 });
       }
     }
     // Сценарий «что если» — отдельной плашкой на титуле: документ с прогнозными
@@ -5131,9 +5207,9 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
       const fact = !!b.scenarioByFact;
       out += wPara(b.scenario, {
         size: 19, b: true, before: 90, indent: 120, after: 140,
-        color: fact ? '12864F' : '8A5A05',
+        color: fact ? '1F7651' : '9B5600',
         shade: fact ? 'EDF7F0' : 'FBF4E6',
-        border: fact ? '12864F' : 'B5730A'
+        border: fact ? '1F7651' : '9B5600'
       });
     }
     return out;
@@ -5154,7 +5230,7 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
       else if (b.type === 'h3') body += wPara(b.text, { size: 22, b: true, before: 180, after: 80 });
       else if (b.type === 'p') body += wPara(b.text, { size: 21, after: 120, align: b.align });
       else if (b.type === 'small') body += wPara(b.text, { size: 17, color: '5A6472', after: 100 });
-      else if (b.type === 'callout') body += wPara(b.text, { size: 21, shade: b.tone === 'bad' ? 'FCEEF0' : b.tone === 'good' ? 'EDF7F0' : 'FBF4E6', border: b.tone === 'bad' ? 'C42B45' : b.tone === 'good' ? '12864F' : 'B5730A', indent: 120, after: 160 });
+      else if (b.type === 'callout') body += wPara(b.text, { size: 21, shade: b.tone === 'bad' ? 'FCEEF0' : b.tone === 'good' ? 'EDF7F0' : 'FBF4E6', border: b.tone === 'bad' ? 'C2212A' : b.tone === 'good' ? '1F7651' : '9B5600', indent: 120, after: 160 });
       else if (b.type === 'list') b.items.forEach(it => { body += wPara([{ t: '• ', b: true }, { t: it }], { size: 21, indent: 200, after: 80 }); });
       else if (b.type === 'table') body += wTable(b.rows, { widths: b.widths });
       else if (b.type === 'title') {
@@ -7815,7 +7891,7 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
     const c = a.company, last = a.last, years = a.ctxs.map(x => x.year);
     const B = [];
     const RP = L.PAL_LIGHT; // графики отчёта всегда на светлой «бумаге»
-    const toneHex = { good: '12864F', warn: 'A66A05', bad: 'C42B45' };
+    const toneHex = { good: '1F7651', warn: '9B5600', bad: 'C2212A' };
     const cell = (t, tone, b) => ({ t: t, tone: tone, color: tone ? toneHex[tone] : undefined, b: b });
     const now = new Date();
     const dateStr = now.toLocaleDateString('ru-RU', { day: '2-digit', month: 'long', year: 'numeric' });
@@ -8071,8 +8147,8 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
     if (!b.scenario) return '';
     const fact = !!b.scenarioByFact;
     return '<div style="display:inline-block;margin-top:9px;padding:7px 11px;border-radius:var(--r-s);' +
-      'font-family:var(--sans);font-size:12.5px;font-weight:650;color:' + (fact ? '#12864F' : '#8A5A05') + ';' +
-      'background:' + (fact ? '#EDF7F0' : '#FBF4E6') + ';border:1px solid ' + (fact ? '#12864F' : '#B5730A') + '">' +
+      'font-family:var(--sans);font-size:12.5px;font-weight:650;color:' + (fact ? '#1F7651' : '#9B5600') + ';' +
+      'background:' + (fact ? '#EDF7F0' : '#FBF4E6') + ';border:1px solid ' + (fact ? '#1F7651' : '#9B5600') + '">' +
       h(b.scenario) + '</div>';
   }
 
@@ -8080,9 +8156,9 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
   function docBadge(b) {
     if (b.score === undefined) return '';
     const p = !!b.provisional;
-    const color = p ? '#8A5A05' : '#1A2130';
+    const color = p ? '#9B5600' : '#1A2130';
     return '<div style="display:inline-block;margin-top:9px;padding:7px 11px;border-radius:var(--r-s);font-family:var(--sans);font-size:12.5px;font-weight:650;' +
-      'color:' + color + ';background:' + (p ? '#FBF4E6' : '#F3EDE1') + ';border:1px solid ' + (p ? '#B5730A' : '#D8CFBC') + '">' +
+      'color:' + color + ';background:' + (p ? '#FBF4E6' : '#F3EDE1') + ';border:1px solid ' + (p ? '#9B5600' : '#D8CFBC') + '">' +
       'Интегральный рейтинг: ' + b.score + ' / 100 · ' + h(b.rating) + (p ? ' · класс предварительный' : '') +
       (b.band ? ' · ' + h(b.band) : '') + '</div>' +
       (p && b.base

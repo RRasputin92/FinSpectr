@@ -90,9 +90,9 @@
   --line-2: rgba(30, 42, 66, .26);
   --cyan: #0E8FA8;
   --blue: #2563EB;
-  --green: #12864F;
+  --green: #1F7651;
   --lime: #6C9A11;
-  --amber: #B5730A;
+  --amber: #9B5600;
   --red: #D62F4B;
   --magenta: #B93BA0;
   --violet: #6D48D7;
@@ -256,7 +256,7 @@ table { border-collapse: collapse; width: 100%; }
   background: linear-gradient(135deg, var(--cyan), var(--teal) 45%, var(--lime));
   box-shadow: 0 10px 26px -12px color-mix(in srgb, var(--cyan) 70%, transparent);
 }
-[data-theme="light"] .btn.primary { color: #FFFDF8; background: linear-gradient(135deg, #0E8FA8, #12864F); }
+[data-theme="light"] .btn.primary { color: #FFFDF8; background: linear-gradient(135deg, #0E8FA8, #1F7651); }
 .btn.primary:hover { box-shadow: 0 14px 34px -12px color-mix(in srgb, var(--cyan) 85%, transparent); }
 .btn.ghost { background: transparent; }
 .btn.danger { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); }
@@ -415,7 +415,7 @@ option { background: var(--overlay); color: var(--text); }
 .year-chip { padding: 5px 11px; border-radius: var(--r-s); font: 600 12px/1 var(--mono); border: 1px solid var(--line); color: var(--muted); background: var(--surface-2); transition: all .18s; }
 .year-chip:hover { color: var(--text); border-color: var(--brand); }
 .year-chip[aria-pressed="true"] { color: #05121A; background: linear-gradient(135deg, var(--amber), var(--lime)); border-color: transparent; }
-[data-theme="light"] .year-chip[aria-pressed="true"] { color: #fff; background: linear-gradient(135deg, #B5730A, #6C9A11); }
+[data-theme="light"] .year-chip[aria-pressed="true"] { color: #fff; background: linear-gradient(135deg, #9B5600, #6C9A11); }
 .gauge-wrap { display: flex; align-items: center; gap: 18px; }
 .gauge { position: relative; width: 168px; height: 168px; flex-shrink: 0; }
 .gauge-center { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
@@ -636,10 +636,10 @@ input.cell.sel { border-color: color-mix(in srgb, var(--brand) 45%, transparent)
 .paper td { padding: 5px 8px; border: 1px solid #DED6C4; text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .paper th:first-child, .paper td:first-child { text-align: left; font-family: var(--sans); }
 .paper tr.p-total td { font-weight: 700; background: #F2EADB; }
-.paper .p-good { color: #12864F; } .paper .p-warn { color: #A66A05; } .paper .p-bad { color: #C42B45; font-weight: 650; }
-.paper .p-callout { border-left: 4px solid #B5730A; background: #FBF4E6; padding: 12px 15px; margin: 12px 0; border-radius: 0 var(--r-s) var(--r-s) 0; }
-.paper .p-callout.good { border-color: #12864F; background: #EDF7F0; }
-.paper .p-callout.bad { border-color: #C42B45; background: #FCEEF0; }
+.paper .p-good { color: #1F7651; } .paper .p-warn { color: #9B5600; } .paper .p-bad { color: #C2212A; font-weight: 650; }
+.paper .p-callout { border-left: 4px solid #9B5600; background: #FBF4E6; padding: 12px 15px; margin: 12px 0; border-radius: 0 var(--r-s) var(--r-s) 0; }
+.paper .p-callout.good { border-color: #1F7651; background: #EDF7F0; }
+.paper .p-callout.bad { border-color: #C2212A; background: #FCEEF0; }
 .paper .p-sign { display: flex; justify-content: space-between; margin-top: 34px; padding-top: 16px; border-top: 1px solid #D8CFBC; font-family: var(--sans); font-size: 11.5px; color: #55606F; }
 /* Содержание отчёта — только на экране: печатная вёрстка считалась без него. */
 .paper .p-toc { columns: 2; column-gap: 28px; font-family: var(--sans); font-size: 12px; margin: 4px 0 22px; padding-bottom: 14px; border-bottom: 1px solid #D8CFBC; }
@@ -1658,4 +1658,80 @@ input[type="range"]::-moz-range-track { background: var(--brand-gradient); }
 .nav-tabs,
 .mobile-tabs {
   scroll-padding-inline: 8px;
+}
+
+/* ------------------------------------------------------------------------
+   Контрастный слой · статусные цвета и текст
+   Семантические цвета остаются в фирменной оранжево-красно-синей гамме,
+   но их оттенок меняется по теме так, чтобы подписи и числа не терялись
+   ни на тёмной, ни на светлой поверхности.
+   ------------------------------------------------------------------------ */
+:root {
+  --green: #4FAF86;
+  --lime: #B8CB5E;
+  --red: #F06B68;
+  --magenta: #E88660;
+  --teal: #4AB4A4;
+  --brand-orange-ink: #F77F00;
+  --brand-red-ink: #F06B68;
+  --brand-gradient: linear-gradient(135deg, #B35A00 0%, #B94A1D 58%, #C2212A 100%);
+}
+[data-theme="light"] {
+  --green: #1F7651;
+  --lime: #54701D;
+  --amber: #9B5600;
+  --red: #C2212A;
+  --magenta: #A94542;
+  --teal: #147676;
+  --muted: #405E6D;
+  --dim: #526B79;
+  --brand-orange-ink: #9B5600;
+  --brand-red-ink: #C2212A;
+}
+
+/* Акцентные подписи используют отдельный, контрастный оттенок; заливки
+   и декоративные полосы при этом сохраняют точные цвета брендбука. */
+.brand-name span,
+.standard-tab.rsbu .standard-code,
+.nav-tab .cnt,
+.icon-btn:hover,
+.side-title h2::before,
+.workspace-context-meta .quality-warn,
+.eyebrow,
+.standard-eyebrow {
+  color: var(--brand-orange-ink);
+}
+.source-kicker { color: var(--brand-orange-ink) !important; }
+.ifrs-context .source-kicker,
+.ifrs-hero .standard-eyebrow,
+.standard-tab.ifrs .standard-code { color: var(--brand-red-ink) !important; }
+.st-warn,
+.cell-warn { color: var(--amber) !important; }
+
+/* На ярком предупреждающем фоне цвет текста выбирается отдельно для темы. */
+.chip.tone-warn[aria-pressed="true"] {
+  background: var(--amber);
+  color: #fff;
+  border-color: transparent;
+}
+[data-theme="dark"] .chip.tone-warn[aria-pressed="true"] { color: #001722; }
+.stmt-item[aria-current="true"] .si { color: var(--brand-navy); }
+
+/* Hover-градиент имеет тот же контраст, что и обычный CTA. */
+.btn.primary:hover {
+  background: linear-gradient(135deg, #B85B12 0%, #C04B25 58%, #C9353A 100%);
+}
+
+/* Числа в аналитических блоках выровнены по разрядам и не распадаются визуально. */
+.kpi-v,
+.gauge-score,
+.standard-hero-stats b,
+.workspace-context-meta b,
+.mg-kpi-v,
+.mg-roe b,
+.mg-lever-k b,
+.sens-tor-v b,
+.wf-v,
+.num {
+  font-variant-numeric: tabular-nums;
 }

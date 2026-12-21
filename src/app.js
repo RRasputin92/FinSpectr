@@ -1957,7 +1957,7 @@
     const c = a.company, last = a.last, years = a.ctxs.map(x => x.year);
     const B = [];
     const RP = L.PAL_LIGHT; // графики отчёта всегда на светлой «бумаге»
-    const toneHex = { good: '12864F', warn: 'A66A05', bad: 'C42B45' };
+    const toneHex = { good: '1F7651', warn: '9B5600', bad: 'C2212A' };
     const cell = (t, tone, b) => ({ t: t, tone: tone, color: tone ? toneHex[tone] : undefined, b: b });
     const now = new Date();
     const dateStr = now.toLocaleDateString('ru-RU', { day: '2-digit', month: 'long', year: 'numeric' });
@@ -2213,8 +2213,8 @@
     if (!b.scenario) return '';
     const fact = !!b.scenarioByFact;
     return '<div style="display:inline-block;margin-top:9px;padding:7px 11px;border-radius:var(--r-s);' +
-      'font-family:var(--sans);font-size:12.5px;font-weight:650;color:' + (fact ? '#12864F' : '#8A5A05') + ';' +
-      'background:' + (fact ? '#EDF7F0' : '#FBF4E6') + ';border:1px solid ' + (fact ? '#12864F' : '#B5730A') + '">' +
+      'font-family:var(--sans);font-size:12.5px;font-weight:650;color:' + (fact ? '#1F7651' : '#9B5600') + ';' +
+      'background:' + (fact ? '#EDF7F0' : '#FBF4E6') + ';border:1px solid ' + (fact ? '#1F7651' : '#9B5600') + '">' +
       h(b.scenario) + '</div>';
   }
 
@@ -2222,9 +2222,9 @@
   function docBadge(b) {
     if (b.score === undefined) return '';
     const p = !!b.provisional;
-    const color = p ? '#8A5A05' : '#1A2130';
+    const color = p ? '#9B5600' : '#1A2130';
     return '<div style="display:inline-block;margin-top:9px;padding:7px 11px;border-radius:var(--r-s);font-family:var(--sans);font-size:12.5px;font-weight:650;' +
-      'color:' + color + ';background:' + (p ? '#FBF4E6' : '#F3EDE1') + ';border:1px solid ' + (p ? '#B5730A' : '#D8CFBC') + '">' +
+      'color:' + color + ';background:' + (p ? '#FBF4E6' : '#F3EDE1') + ';border:1px solid ' + (p ? '#9B5600' : '#D8CFBC') + '">' +
       'Интегральный рейтинг: ' + b.score + ' / 100 · ' + h(b.rating) + (p ? ' · класс предварительный' : '') +
       (b.band ? ' · ' + h(b.band) : '') + '</div>' +
       (p && b.base
